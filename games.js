@@ -37,32 +37,11 @@ const eo=u=>1-(1-u)**3,tw=(d,f,k)=>A.push({t:0,d,f,k});
 const say=t=>{const e=g$('gmsg');e.hidden=!t;e.textContent=t||''};
 const btns=l=>{const h=g$('ghud');h.textContent='';l.filter(Boolean).forEach(([n,f])=>{const b=document.createElement('button');b.className='gb main';b.textContent=n;b.onclick=f;h.append(b)})};
 const pop=(t,c)=>{const e=g$('gpop');e.textContent=t;e.style.color=c||'#fff';e.style.animation='none';void e.offsetWidth;e.style.animation='gp 1.4s ease forwards'};
-const tx=(o,to)=>{
-  if(dc&&dc.readyState=='open'&&P&&(!to||to==P.to)){try{dc.send(TAG+JSON.stringify(o));return Promise.resolve()}catch(e){}}
-  return call('send',S.code,S.id,to||P.to,TAG+JSON.stringify(o),null).catch(()=>say('⚠ Connection problem'))};
+const tx=(o,to)=>call('send',S.code,S.id,to||P.to,TAG+JSON.stringify(o),null).catch(()=>say('⚠ Connection problem'));
 const look=(t,dir,w,h)=>{const d=Math.max(h,w/cam.aspect)/.75,v=new THREE.Vector3(...dir).normalize().multiplyScalar(d);cam.position.set(t[0]+v.x,t[1]+v.y,t[2]+v.z);cam.lookAt(t[0],t[1],t[2])};
 const pick=(e,o)=>{const r=R.domElement.getBoundingClientRect();rc.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-((e.clientY-r.top)/r.height)*2+1},cam);return rc.intersectObjects(o,false)[0]};
 const three=()=>window.THREE?Promise.resolve():TH||(TH=new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';s.onload=ok;s.onerror=()=>{TH=null;no(new Error('3D engine could not load. Check your internet.'))};document.head.append(s)}));
-/* ---------- direct P2P channel (fast path) ---------- */
-let pc=null,dc=null;
-const ICE={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]};
-const sdpOf=d=>({type:d.type,sdp:d.sdp});
-function closeRTC(){try{dc&&dc.close()}catch(e){}try{pc&&pc.close()}catch(e){}pc=dc=null}
-function wireDC(ch){dc=ch;
-  ch.onmessage=e=>{let o;try{o=JSON.parse(String(e.data).slice(TAG.length))}catch(x){return}dispatch(o,P&&P.name)};
-  ch.onclose=()=>{if(dc===ch)dc=null}}
-const gathered=p=>new Promise(ok=>{
-  if(p.iceGatheringState=='complete')return ok();
-  const f=()=>{if(p.iceGatheringState=='complete'){p.removeEventListener('icegatheringstatechange',f);ok()}};
-  p.addEventListener('icegatheringstatechange',f);setTimeout(ok,3000)});
-async function rtcStart(){ // host makes the offer
-  if(!window.RTCPeerConnection)return;closeRTC();
-  const p=pc=new RTCPeerConnection(ICE);wireDC(p.createDataChannel('g'));
-  try{await p.setLocalDescription(await p.createOffer());await gathered(p);if(pc!==p)return;tx({t:'sdp',d:sdpOf(p.localDescription)})}catch(e){}}
-async function rtcAnswer(d){ // guest answers
-  if(!window.RTCPeerConnection)return;closeRTC();
-  const p=pc=new RTCPeerConnection(ICE);p.ondatachannel=e=>wireDC(e.channel);
-  try{await p.setRemoteDescription(d);await p.setLocalDescription(await p.createAnswer());await gathered(p);if(pc!==p)return;tx({t:'sdp',d:sdpOf(p.localDescription)})}catch(e){}}
+
 /* ---------- renderer ---------- */
 function size(){if(!R)return;const s=g$('gst'),w=s.clientWidth||1,h=s.clientHeight||1;R.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();cur&&cur.fit&&cur.fit()}
 function loop(){raf=requestAnimationFrame(loop);const dt=Math.min(.05,clock.getDelta());T+=dt;
@@ -84,9 +63,7 @@ const friend=()=>{const k=S&&S.sel;return k&&k.indexOf('g:')!==0?userOf(k)||null
 let pickU=null;
 function invite(id,u,ov){P={mode:'pvp',to:u.id,name:u.name,host:true,want:id,ov};g$('gmenu').hidden=true;g$('gback').hidden=false;say('Invite sent to '+u.name+'. Waiting for them to accept…');btns([['Cancel',back]]);tx({t:'inv',g:id,ov})}
 function chooseOv(u){g$('gmenu').hidden=true;g$('gback').hidden=false;say('How many overs each?');btns([1,2,3,5].map(n=>[n+(n>1?' overs':' over'),()=>invite('cri',u,n)]).concat([['← Back',menu]]))}
-function menu(){stop();
-                {const c=pc;setTimeout(()=>{if(pc===c)closeRTC()},400)}
-                P=null;g$('gtitle').textContent='Game Arcade';g$('gback').hidden=true;
+function menu(){stop();P=null;g$('gtitle').textContent='Game Arcade';g$('gback').hidden=true;
   const m=g$('gmenu');m.hidden=false;m.textContent='';const f=friend(),u=f||(pickU&&users.find(x=>x.id==pickU.id))||null;
   const bar=document.createElement('div');bar.style.cssText='grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center';
   const t=document.createElement('b');t.textContent=u?'Playing with '+u.name:users.length?'Choose who to play with:':'Nobody else is in this room yet';bar.append(t);
@@ -109,18 +86,15 @@ function banner(from,id,ov){const g=LIST.find(x=>x[0]==id);if(!g)return;inv.hidd
   y.onclick=()=>{inv.hidden=true;const u=users.find(x=>x.name==from);if(!u)return;root.hidden=false;launch(id,{mode:'pvp',to:u.id,name:from,host:false,ov})};
   const n=document.createElement('button');n.className='gb';n.textContent='No';n.onclick=()=>{inv.hidden=true;const u=users.find(x=>x.name==from);u&&tx({t:'no'},u.id)};
   inv.append(s,y,n);try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}clearTimeout(banner.t);banner.t=setTimeout(()=>inv.hidden=true,60000)}
-function dispatch(o,from){
-  if(!P||P.mode!='pvp'||P.name!==from)return;
-  if(o.t=='sdp'){if(o.d.type=='offer')rtcAnswer(o.d);else if(pc&&pc.signalingState=='have-local-offer')pc.setRemoteDescription(o.d).catch(()=>{});return}
-  if(o.t=='no'){if(P.want&&!cur){say(P.name+' declined the invite');btns([['Back to arcade',menu]])}return}
-  if(o.t=='acc'){if(P.want&&!cur){launch(P.want,P);rtcStart()}return}
-  if(o.t=='x'){say('👋 '+P.name+' left the game');btns([['Back to arcade',menu]]);return}
-  if(cur&&o.g==cid)cur.recv&&cur.recv(o);else Q.push(o)}
 window.gameRecv=m=>{
   if(m.to!=='me'||Math.abs(Date.now()-m.t)>120000)return;
   let o;try{o=JSON.parse(String(m.text).slice(TAG.length))}catch(e){return}
   if(o.t=='inv')return banner(m.fromName,o.g,o.ov);
-  dispatch(o,m.fromName)};
+  if(!P||P.mode!='pvp'||P.name!==m.fromName)return;
+  if(o.t=='no'){if(P.want&&!cur){say(P.name+' declined the invite');btns([['Back to arcade',menu]])}return}
+  if(o.t=='acc'){if(P.want&&!cur)launch(P.want,P);return}
+  if(o.t=='x'){say('👋 '+P.name+' left the game');btns([['Back to arcade',menu]]);return}
+  if(cur&&o.g==cid)cur.recv&&cur.recv(o);else Q.push(o)};
 gbtn.onclick=()=>{root.hidden=false;if(R){clock.getDelta();loop()}else if(!P)menu()};
 g$('gx').onclick=()=>{root.hidden=true;cancelAnimationFrame(raf)};
 g$('gback').onclick=back;
