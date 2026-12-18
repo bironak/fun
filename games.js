@@ -408,13 +408,10 @@ GAMES.lud=()=>{
   const light=l=>{rg.forEach(a=>a.forEach(r=>r.visible=false));l.forEach(k=>tk[turn].forEach((s,j)=>{if(s==tk[turn][k])rg[turn][j].visible=true}))};
   function status(){say(over?res:(turn==me()?(ph=='pick'?'👆 Tap a glowing piece':'🎲 Your turn'):P.name+'’s turn')+'\nYou '+fin(me())+'/4 home  ·  '+P.name+' '+fin(1-me())+'/4 home');
     btns(over?[['🔁 Play again',()=>{reset();tx({g:'lud',t:'rs'})}]]:(!busy&&ph=='roll'&&turn==me()?[['🎲 Roll dice',roll]]:[]))}
-  function pump(){if(busy)return;
-    for(let i=0;i<inbox.length;i++){const o=inbox[i];
-      if(o.t=='rs'){inbox.splice(i,1);return reset()}
-      if(o.r!=null&&o.r<round){inbox.splice(i--,1);continue}
-      if(o.r!=round)continue;
-      if(o.t=='d'&&ph=='roll'&&turn!=me()){inbox.splice(i,1);return doRoll(o.v)}
-      if(o.t=='m'&&ph=='pick'&&turn!=me()){inbox.splice(i,1);return apply(turn,o.k,rolled)}}}
+  function pump(){if(busy||!inbox.length)return;const o=inbox[0];
+    if(o.t=='rs'){inbox.shift();return reset()}
+    if(o.t=='d'&&ph=='roll'&&turn!=me()){inbox.shift();return doRoll(o.v)}
+    if(o.t=='m'&&ph=='pick'&&turn!=me()){inbox.shift();return apply(turn,o.k,rolled)}}
   function endTurn(extra){if(!extra)turn=1-turn;ph='roll';busy=0;light([]);status();pump()}
   async function doRoll(v){busy=1;ph='roll2';status();await rollTo(dice,v,.5);if(cur!==api)return;rolled=v;const mv=movesOf(turn,v);
     if(!mv.length){pop('No move','#fff');await wait(900);if(cur!==api)return;return endTurn(v==6)}
@@ -428,15 +425,14 @@ GAMES.lud=()=>{
     if(cap){pop('CAPTURED!','#ff6b6b');await wait(800);if(cur!==api)return}
     if(fin(p)==4){over=1;busy=0;const m=p==me();res=m?'🎉 All your pieces are home!':P.name+' wins';pop(m?'VICTORY':'DEFEAT',m?'#e9a93a':'#ff6b6b');status();return}
     endTurn(v==6||cap||ns==56)}
-  function roll(){if(busy||over||ph!='roll'||turn!=me())return;const v=1+Math.floor(Math.random()*6);tx({g:'lud',t:'d',v,r:round});doRoll(v)}
-  function reset(){round++;tk.forEach(a=>a.fill(-1));place();turn=round%2;ph='roll';busy=0;over=0;inbox=inbox.filter(o=>o.r>round);light([]);dice.rotation.set(0,0,0);dice.position.y=.5;status();pump()}
+  function roll(){if(busy||over||ph!='roll'||turn!=me())return;const v=1+Math.floor(Math.random()*6);tx({g:'lud',t:'d',v});doRoll(v)}
+  function reset(){round++;tk.forEach(a=>a.fill(-1));place();turn=round%2;ph='roll';busy=0;over=0;inbox=[];light([]);dice.rotation.set(0,0,0);dice.position.y=.5;status();pump()}
   const api={
     fit(){look([0,0,1.3],[0,1.8,1.1],17.5,19.5)},
-        tick(){if(!over&&!busy&&ph=='roll'&&turn==me()&&!g$('ghud').childElementCount)status()},
     click(e){if(busy||over||turn!=me())return;
       if(ph=='roll'){pick(e,[dice])&&roll();return}
       if(ph!='pick')return;const h=pick(e,hb.filter(m=>m.userData.p==turn&&pickable.some(q=>tk[turn][q]==tk[turn][m.userData.k])));if(!h)return;
-      const kk=pickable.find(q=>tk[turn][q]==tk[turn][h.object.userData.k]);tx({g:'lud',t:'m',k:kk,r:round});apply(turn,kk,rolled)},
+      const kk=pickable.find(q=>tk[turn][q]==tk[turn][h.object.userData.k]);tx({g:'lud',t:'m',k:kk});apply(turn,kk,rolled)},
     recv(o){inbox.push(o);pump()}};
   reset();return api};
 
