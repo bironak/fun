@@ -403,8 +403,8 @@ GAMES.lud=()=>{
   const place=()=>[0,1].forEach(p=>tk[p].forEach((_,k)=>pw[p][k].position.copy(wp(p,k))));
   const dice=mkDice();dice.position.set(0,.5,9.4);scene.add(dice);
   let turn,ph,rolled,busy,over,res,round=-1,inbox=[],pickable=[];
-    let sq=0,rq=0,rt=0,out=[],got={};
-  const snd=o=>{o.q=++sq;out.push(o);tx(o)};
+      let sn=0,rq=0,rt=0,out=[],got={};
+  const snd=o=>{o.q=++sn;out.push(o);tx(o)};
   const me=()=>P.host?0:1,fin=p=>tk[p].filter(s=>s==56).length;
   const movesOf=(p,v)=>{const seen={},o=[];tk[p].forEach((s,k)=>{const ok=s<0?v==6:s+v<=56;if(ok&&!seen[s]){seen[s]=1;o.push(k)}});return o};
   const light=l=>{rg.forEach(a=>a.forEach(r=>r.visible=false));l.forEach(k=>tk[turn].forEach((s,j)=>{if(s==tk[turn][k])rg[turn][j].visible=true}))};
