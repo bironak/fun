@@ -37,11 +37,28 @@ const eo=u=>1-(1-u)**3,tw=(d,f,k)=>A.push({t:0,d,f,k});
 const say=t=>{const e=g$('gmsg');e.hidden=!t;e.textContent=t||''};
 const btns=l=>{const h=g$('ghud');h.textContent='';l.filter(Boolean).forEach(([n,f])=>{const b=document.createElement('button');b.className='gb main';b.textContent=n;b.onclick=f;h.append(b)})};
 const pop=(t,c)=>{const e=g$('gpop');e.textContent=t;e.style.color=c||'#fff';e.style.animation='none';void e.offsetWidth;e.style.animation='gp 1.4s ease forwards'};
-const tx=(o,to)=>call('send',S.code,S.id,to||P.to,TAG+JSON.stringify(o),null).catch(()=>say('⚠ Connection problem'));
+const tx=(o,to)=>{const s=TAG+JSON.stringify(o);
+  if(dc&&dc.open&&(!to||to==P.to)&&o.t!='inv'&&o.t!='acc'&&o.t!='no'){try{dc.send(s);return Promise.resolve()}catch(e){}}
+  return call('send',S.code,S.id,to||P.to,s,null).catch(()=>say('⚠ Connection problem'))};
 const look=(t,dir,w,h)=>{const d=Math.max(h,w/cam.aspect)/.75,v=new THREE.Vector3(...dir).normalize().multiplyScalar(d);cam.position.set(t[0]+v.x,t[1]+v.y,t[2]+v.z);cam.lookAt(t[0],t[1],t[2])};
 const pick=(e,o)=>{const r=R.domElement.getBoundingClientRect();rc.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-((e.clientY-r.top)/r.height)*2+1},cam);return rc.intersectObjects(o,false)[0]};
 const three=()=>window.THREE?Promise.resolve():TH||(TH=new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';s.onload=ok;s.onerror=()=>{TH=null;no(new Error('3D engine could not load. Check your internet.'))};document.head.append(s)}));
-
+/* ---------- fast direct link (PeerJS) ---------- */
+let peer=null,dc=null;
+const pj=()=>window.Peer?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js';s.onload=ok;s.onerror=no;document.head.append(s)});
+function wire(c){
+  c.on('open',()=>{dc=c});
+  c.on('data',d=>{try{dispatch(JSON.parse(String(d).slice(TAG.length)),P&&P.name)}catch(e){}});
+  c.on('close',()=>{if(dc===c)dc=null});
+  c.on('error',()=>{if(dc===c)dc=null})}
+async function fast(){
+  try{await pj();
+    if(!peer||peer.destroyed){peer=new Peer('hb-'+S.id);peer.on('connection',wire);peer.on('error',()=>{});peer.on('disconnected',()=>{try{peer.reconnect()}catch(e){}})}
+  }catch(e){}}
+async function link(){
+  await fast();if(!peer)return;let n=0;
+  const go=()=>{if((dc&&dc.open)||!P||P.mode!='pvp')return;wire(peer.connect('hb-'+P.to,{reliable:true}));if(++n<4)setTimeout(go,4000)};
+  if(peer.open)go();else peer.once('open',go)}
 /* ---------- renderer ---------- */
 function size(){if(!R)return;const s=g$('gst'),w=s.clientWidth||1,h=s.clientHeight||1;R.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();cur&&cur.fit&&cur.fit()}
 function loop(){raf=requestAnimationFrame(loop);const dt=Math.min(.05,clock.getDelta());T+=dt;
@@ -61,9 +78,11 @@ function stop(){cancelAnimationFrame(raf);ro&&ro.disconnect();if(R){R.dispose();
 const LIST=[['ttt','⭕','3D Tic-Tac-Toe','Glowing board, quick duel'],['war','🚢','Warship Battle','Hunt the enemy fleet'],['cri','🏏','Cricket','One bowls, one bats. Live'],['snl','🐍','Snakes & Ladders','Roll, climb, slide'],['rev','⚫','Reversi','Flip discs, own the board'],['lud','🎲','Ludo','Race your pieces home'],['pen','⚽','Penalty Shootout','Aim, shoot, dive'],['chk','🏁','Checkers','Jump and crown kings'],['c4','🔴','Connect Four','Drop discs, link four']];
 const friend=()=>{const k=S&&S.sel;return k&&k.indexOf('g:')!==0?userOf(k)||null:null};
 let pickU=null;
-function invite(id,u,ov){P={mode:'pvp',to:u.id,name:u.name,host:true,want:id,ov};g$('gmenu').hidden=true;g$('gback').hidden=false;say('Invite sent to '+u.name+'. Waiting for them to accept…');btns([['Cancel',back]]);tx({t:'inv',g:id,ov})}
+function invite(id,u,ov){fast();P={mode:'pvp',to:u.id,name:u.name,host:true,want:id,ov};g$('gmenu').hidden=true;g$('gback').hidden=false;say('Invite sent to '+u.name+'. Waiting for them to accept…');btns([['Cancel',back]]);tx({t:'inv',g:id,ov})}
 function chooseOv(u){g$('gmenu').hidden=true;g$('gback').hidden=false;say('How many overs each?');btns([1,2,3,5].map(n=>[n+(n>1?' overs':' over'),()=>invite('cri',u,n)]).concat([['← Back',menu]]))}
-function menu(){stop();P=null;g$('gtitle').textContent='Game Arcade';g$('gback').hidden=true;
+function menu(){stop();P=null;
+                {try{dc&&dc.close()}catch(e){}dc=null}
+                g$('gtitle').textContent='Game Arcade';g$('gback').hidden=true;
   const m=g$('gmenu');m.hidden=false;m.textContent='';const f=friend(),u=f||(pickU&&users.find(x=>x.id==pickU.id))||null;
   const bar=document.createElement('div');bar.style.cssText='grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center';
   const t=document.createElement('b');t.textContent=u?'Playing with '+u.name:users.length?'Choose who to play with:':'Nobody else is in this room yet';bar.append(t);
@@ -80,21 +99,23 @@ async function launch(id,p){
   if(p.mode=='pvp'&&!p.host&&!p.acked){p.acked=1;tx({t:'acc'})}
   Q.splice(0).forEach(o=>cur.recv&&cur.recv(o));
 }
-function banner(from,id,ov){const g=LIST.find(x=>x[0]==id);if(!g)return;inv.hidden=false;inv.textContent='';
+function banner(from,id,ov){fast();const g=LIST.find(x=>x[0]==id);if(!g)return;inv.hidden=false;inv.textContent='';
   const s=document.createElement('span');s.textContent=g[1]+' '+from+' wants to play '+g[2]+(ov?' ('+ov+' over'+(ov>1?'s':'')+')':'');
   const y=document.createElement('button');y.className='gb main';y.textContent='Play';
   y.onclick=()=>{inv.hidden=true;const u=users.find(x=>x.name==from);if(!u)return;root.hidden=false;launch(id,{mode:'pvp',to:u.id,name:from,host:false,ov})};
   const n=document.createElement('button');n.className='gb';n.textContent='No';n.onclick=()=>{inv.hidden=true;const u=users.find(x=>x.name==from);u&&tx({t:'no'},u.id)};
   inv.append(s,y,n);try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}clearTimeout(banner.t);banner.t=setTimeout(()=>inv.hidden=true,60000)}
+function dispatch(o,from){
+  if(!P||P.mode!='pvp'||P.name!==from)return;
+  if(o.t=='no'){if(P.want&&!cur){say(P.name+' declined the invite');btns([['Back to arcade',menu]])}return}
+  if(o.t=='acc'){if(P.want&&!cur){launch(P.want,P);link()}return}
+  if(o.t=='x'){say('👋 '+P.name+' left the game');btns([['Back to arcade',menu]]);return}
+  if(cur&&o.g==cid)cur.recv&&cur.recv(o);else Q.push(o)}
 window.gameRecv=m=>{
   if(m.to!=='me'||Math.abs(Date.now()-m.t)>120000)return;
   let o;try{o=JSON.parse(String(m.text).slice(TAG.length))}catch(e){return}
   if(o.t=='inv')return banner(m.fromName,o.g,o.ov);
-  if(!P||P.mode!='pvp'||P.name!==m.fromName)return;
-  if(o.t=='no'){if(P.want&&!cur){say(P.name+' declined the invite');btns([['Back to arcade',menu]])}return}
-  if(o.t=='acc'){if(P.want&&!cur)launch(P.want,P);return}
-  if(o.t=='x'){say('👋 '+P.name+' left the game');btns([['Back to arcade',menu]]);return}
-  if(cur&&o.g==cid)cur.recv&&cur.recv(o);else Q.push(o)};
+  dispatch(o,m.fromName)};
 gbtn.onclick=()=>{root.hidden=false;if(R){clock.getDelta();loop()}else if(!P)menu()};
 g$('gx').onclick=()=>{root.hidden=true;cancelAnimationFrame(raf)};
 g$('gback').onclick=back;
