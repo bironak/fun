@@ -1049,6 +1049,86 @@ async function shareTheme() {
 }
 let sharingWall = false;
 
+/* ---------- instant delivery: direct link for one-to-one chats, server stays the backup ---------- */
+const INSTANT = true;   // set to false to use only the server
+let peer = null, peerFor = '';
+const links = {};
+const loadPeer = () => window.Peer ? Promise.resolve() : new Promise((ok, no) => {
+  const sc = el('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js';
+  sc.onload = ok; sc.onerror = () => { sc.remove(); no(); }; document.head.append(sc);
+});
+const plainText = t => typeof t === 'string' && t.length <= 800 && !/^(💥|🎨|@@G)/.test(t);
+function listen(c) {
+  const id = c.peer.slice(4);
+  c.on('open', () => { links[id] = { c, at: Date.now() }; });
+  c.on('data', d => receiveLive(id, d));
+  c.on('close', () => { if (links[id] && links[id].c === c) delete links[id]; });
+  c.on('error', () => {});
+}
+async function keepLinked() {
+  if (!INSTANT) return;
+  if (!S || isPub()) { if (peer) { peer.destroy(); peer = null; peerFor = ''; } return; }
+  try { await loadPeer(); } catch (e) { return; }
+  if (!S) return;
+  if (!peer || peer.destroyed || peerFor !== S.id) {
+    if (peer) peer.destroy();
+    Object.keys(links).forEach(k => delete links[k]);
+    peerFor = S.id; peer = new Peer('hbc-' + S.id);
+    peer.on('connection', listen); peer.on('error', () => {});
+    peer.on('open', keepLinked);
+    return;
+  }
+  if (peer.disconnected) return peer.reconnect();
+  const u = S.sel && !isGroupKey(S.sel) && userOf(S.sel), old = u && links[u.id];
+  if (!u || !u.online || !peer.open || (old && (old.c.open || Date.now() - old.at < 10000))) return;
+  const c = peer.connect('hbc-' + u.id, { reliable: true });
+  links[u.id] = { c, at: Date.now() }; listen(c);
+}
+setInterval(keepLinked, 3000);
+
+const fresh = new WeakMap();   // when a server message was first seen here
+const reals = key => (S.chats[key] || []).filter(m => !m.me && !m.sys && !m.live);
+function receiveLive(id, d) {
+  const u = S && !isPub() && users.find(x => x.id === id);
+  if (!u || !plainText(d)) return;
+  const key = keyName(u.name), known = reals(key), last = known[known.length - 1];
+  if (!isVisible(key)) return;   // closed chats are handled by the server, which keeps unread counts right
+  if (last && last.text === d && Date.now() - (fresh.get(last) || 0) < 5000) return;   // server was faster
+  (S.chats[key] = S.chats[key] || []).push({ live: true, pending: true, text: d, t: Date.now(), name: u.name, known: new Set(known) });
+  S.names[key] = u.name;
+  renderChat();
+  renderList();
+}
+// swaps the instant copy for the real message when the server delivers it
+function tidyLive() {
+  const key = S && S.sel;
+  if (!key || !S.chats[key]) return;
+  reals(key).forEach(m => { if (!fresh.has(m)) fresh.set(m, Date.now()); });
+  const used = new Set();
+  S.chats[key] = S.chats[key].filter(m => {
+    if (!m.live) return true;
+    const real = m.known && reals(key).find(r => !used.has(r) && !m.known.has(r) && r.text === m.text);
+    if (!real) return !!m.known && Date.now() - m.t < 60000;
+    used.add(real);
+    if (played.has(m)) played.set(real, played.get(m));   // don't replay the animation
+    return false;
+  });
+}
+const renderNow = renderChat;
+renderChat = () => { tidyLive(); renderNow(); };
+
+const serverCall = call;
+call = (fn, ...args) => {
+  if (fn === 'send' && !args[4] && plainText(args[3])) {
+    const u = users.find(x => x.id === args[2]), link = u && links[u.id];
+    if (link && link.c.open) { try { link.c.send(args[3]); } catch (e) {} }
+  }
+  return serverCall(fn, ...args);
+};
+
+// keep the phone keyboard open while sending
+[q('send'), spark].forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
+
 // A reply or search belongs to one chat only
 let openKey = null;
 new MutationObserver(() => {
