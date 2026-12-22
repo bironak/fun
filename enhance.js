@@ -147,7 +147,7 @@ tool('Hide messages from people nearby', '🙈', () => log.classList.toggle('blu
 const ICE = ['Would you rather travel to the past or the future? ⏳', 'Two truths and a lie. You go first! 🤥', 'What song are you playing on repeat? 🎧',
   'Describe your day in 3 emojis ✨', 'Chai or coffee? Defend your answer ☕', 'What is a small thing that made you smile today? 😊'];
 const FX = { '🎉': '🎉', '🎊': '🎊', '❤️': '❤️', '🎂': '🎂', '🔥': '🔥', 'happy birthday': '🎈', 'congratulations': '🎊', 'love you': '💖' };
-const seen = {};
+const played = new WeakMap(), loadedAt = Date.now();
 function burst(icon) {
   for (let i = 0; i < 16; i++) {
     const f = el('div', 'fly', icon);
@@ -169,21 +169,207 @@ new MutationObserver(() => {
   });
   const key = S && S.sel;
   if (!key) return;
-  const list = (S.chats[key] || []).filter(m => !m.sys), last = list[list.length - 1], t = last ? last.t : 0;
-  if (seen[key] !== undefined && t > seen[key] && msgs.length) {
-    msgs[msgs.length - 1].classList.add('new');
-    const low = String(last.text).split('\n').pop().toLowerCase();
-    const hit = Object.keys(FX).find(k => low.includes(k));
-    if (hit) burst(FX[hit]);
+  const list = (S.chats[key] || []).filter(m => !m.sys), visible = isVisible(key);
+  const popped = [];
+  msgs.forEach((node, i) => {
+    const m = list[i];
+    if (!m) return;
+    if (String(m.text).startsWith('💥|')) {   // pop message: never stays as a bubble
+      node.style.display = 'none';
+      if (visible) popped.push([node, m]);
+      return;
+    }
+    let start = played.get(m);
+    if (start === undefined) {
+      if (!visible) { magic(node, null); return; }   // play it when the chat is opened
+      start = m.t > loadedAt - 120000 ? Date.now() : 0;
+      played.set(m, start);
+      if (start) {
+        node.classList.add('new');
+        const last = String(m.text).split('\n').pop().toLowerCase();
+        const hit = !/^[✨✍]/.test(last) && Object.keys(FX).find(k => last.includes(k));
+        if (hit) burst(FX[hit]);
+      }
+    }
+    magic(node, start ? (Date.now() - start) / 1000 : null);
+  });
+  if (popped.length) {
+    popped.forEach(([node, m]) => {
+      node.remove();
+      S.chats[key] = S.chats[key].filter(x => x !== m);
+      showPop(String(m.text).slice(3), m.me ? '' : m.name);
+    });
+    save(); renderList();
   }
-  seen[key] = Math.max(t, seen[key] || 0);
   if (!list.length && !text.disabled && !log.querySelector('.ice')) {
     const box = el('div', 'ice');
     [...ICE].sort(() => Math.random() - .5).slice(0, 3).forEach(s => { const b = el('button', '', s); b.onclick = () => { text.value = s; typed(); text.focus(); }; box.append(b); });
     log.append(box);
   }
   filter();
+  if (sbar.hidden) log.scrollTop = log.scrollHeight;
 }).observe(log, { childList: true });
+
+/* ---------- neon pen + neon text ---------- */
+const NEON = ['#ff3df2', '#22e4ff', '#4dff88', '#ffe93d', '#ff7a2f'];
+const ABC = Array.from({ length: 94 }, (_, i) => String.fromCharCode(33 + i)).filter(c => c !== '.').join('');
+const MAX = ABC.length - 1, NS = 'http://www.w3.org/2000/svg';
+const glow = c => `0 0 2px #000,0 0 8px ${c},0 0 20px ${c}`;
+css.textContent += `
+.magic{background:#0d0820;border-radius:14px;padding:12px;margin:2px 0 4px;width:min(260px,62vw)}
+.neon{color:#fff;font:400 2rem/1.25 Pacifico,cursive;text-align:center;overflow-wrap:anywhere}
+.magic.play .neon{animation:write 2.2s linear both}@keyframes write{from{clip-path:inset(-20% 100% -20% 0)}to{clip-path:inset(-20% -10% -20% 0)}}
+.magic svg{display:block;width:100%;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.magic.play path{stroke-dasharray:1 2;animation:ink linear both}@keyframes ink{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+#pad{position:fixed;inset:0;z-index:28;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;background:rgba(8,4,20,.94)}
+#pad canvas{width:min(360px,100%,55dvh);aspect-ratio:1;border:1px solid #6d4aff;border-radius:18px;touch-action:none}
+#pad input{width:min(360px,100%);background:#1b1233;color:#fff}
+#pad div{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}#pad .dot{width:34px;height:34px;border-radius:50%;padding:0}#pad .dot.on{outline:3px solid #fff}
+@media (max-width:700px){#smile{display:none}}
+.msg.art,.msg.art.me{background:transparent;border-color:transparent;box-shadow:none;color:var(--ink)}
+.magic{background:transparent}
+#pad{background:rgba(8,4,20,.35)}#pad canvas{background:transparent;border:2px dashed #a995ff}
+#pop{background:transparent}#pop .magic{width:min(90vw,70dvh);animation:popin 4.5s ease forwards}`;
+const font = el('link'); font.rel = 'stylesheet'; font.href = 'https://fonts.googleapis.com/css2?family=Pacifico&display=swap'; document.head.append(font);
+
+// Turns a marked message into neon art. age = seconds since it first appeared, null = no animation
+function magic(node, age) {
+  if (node.querySelector('.magic')) return;
+  const t = [...node.childNodes].find(x => x.nodeType === 3 && /^[✨✍]\d\|/.test(x.textContent));
+  if (!t) return;
+  const raw = t.textContent, color = NEON[+raw[1]] || NEON[0], data = raw.slice(3);
+  const box = el('div', 'magic' + (age !== null && age < 6 ? ' play' : ''));
+  if (raw[0] === '✨') {
+    const n = el('div', 'neon', data); n.style.textShadow = glow(color); n.style.color = color;
+    if (age !== null) n.style.animationDelay = -age + 's';
+    box.append(n);
+  } else {
+    const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', `-4 -4 ${MAX + 8} ${MAX + 8}`);
+    svg.style.filter = `drop-shadow(0 0 1px #000) drop-shadow(0 0 7px ${color})`;
+    let at = 0;
+    data.split('.').forEach(st => {
+      let d = '';
+      for (let i = 0; i + 1 < st.length; i += 2) d += (i ? 'L' : 'M') + ABC.indexOf(st[i]) + ' ' + ABC.indexOf(st[i + 1]);
+      if (!d) return;
+      const p = document.createElementNS(NS, 'path'), dur = Math.min(1.5, .15 + st.length / 120);
+      p.setAttribute('d', d + 'l0 0'); p.setAttribute('pathLength', '1'); p.setAttribute('stroke', color);
+      p.style.animationDuration = dur + 's'; p.style.animationDelay = at - (age || 0) + 's';
+      at += dur; svg.append(p);
+    });
+    box.append(svg);
+    if (at > 6 && age !== null && age < at) box.classList.add('play');
+  }
+  t.replaceWith(box);
+  node.classList.add('art');
+}
+
+function sendMagic(message) {
+  if (text.disabled) return;
+  const draft = text.value; clearReply();
+  text.value = message; send(); text.value = draft;
+}
+
+function openPad() {
+  if (text.disabled) return;
+  const key = S.sel, pad = el('div'), cv = el('canvas'), input = el('input'), dots = el('div'), acts = el('div');
+  pad.id = 'pad'; cv.width = cv.height = 600; input.placeholder = 'Or type neon text here'; input.maxLength = 80;
+  const x = cv.getContext('2d');
+  let color = 0, strokes = [], cur = null;
+  const draw = () => {
+    x.clearRect(0, 0, 600, 600); x.lineWidth = 10; x.lineCap = x.lineJoin = 'round'; x.strokeStyle = NEON[color]; x.shadowColor = NEON[color]; x.shadowBlur = 25;
+    strokes.forEach(st => { x.beginPath(); st.forEach((p, i) => i ? x.lineTo(p[0] * 600 / MAX, p[1] * 600 / MAX) : x.moveTo(p[0] * 600 / MAX, p[1] * 600 / MAX)); x.lineTo(st[st.length - 1][0] * 600 / MAX + .1, st[st.length - 1][1] * 600 / MAX); x.stroke(); });
+  };
+  const point = e => { const r = cv.getBoundingClientRect(), f = v => Math.max(0, Math.min(MAX, Math.round(v * MAX))); return [f((e.clientX - r.left) / r.width), f((e.clientY - r.top) / r.height)]; };
+  cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); strokes.push(cur = [point(e)]); draw(); };
+  cv.onpointermove = e => { if (!cur) return; const p = point(e), l = cur[cur.length - 1]; if (Math.hypot(p[0] - l[0], p[1] - l[1]) >= 2) { cur.push(p); draw(); } };
+  cv.onpointerup = cv.onpointercancel = () => cur = null;
+  NEON.forEach((c, i) => {
+    const b = el('button', 'dot' + (i ? '' : ' on')); b.style.background = c; b.setAttribute('aria-label', 'Neon colour ' + (i + 1));
+    b.onclick = () => { color = i; dots.querySelectorAll('.dot').forEach(d => d.classList.toggle('on', d === b)); draw(); };
+    dots.append(b);
+  });
+  const btn = (label, fn, cls) => { const b = el('button', cls, label); b.onclick = fn; acts.append(b); };
+  btn('Cancel', () => pad.remove());
+  btn('Undo', () => { strokes.pop(); draw(); });
+  const pack = () => {   // thin the points until the drawing fits in one message
+    let list = strokes;
+    for (;;) {
+      const out = list.map(st => st.map(p => ABC[p[0]] + ABC[p[1]]).join('')).join('.');
+      if (out.length <= 780) return out;
+      const next = list.map(st => st.filter((_, i) => i % 2 === 0 || i === st.length - 1));
+      list = next.join() === list.join() ? next.slice(0, -1) : next;
+    }
+  };
+  btn('Send', () => {
+    if (S && S.sel === key) {
+      const words = input.value.trim();
+      if (words) sendMagic('✨' + color + '|' + words);
+      else if (strokes.length) {
+        sendMagic('✍' + color + '|' + pack());
+      } else return;
+    }
+    pad.remove();
+  }, 'main');
+  btn('💥 Pop', () => {
+    const words = input.value.trim();
+    if (!words && !strokes.length) { input.placeholder = 'Draw or type something first'; input.focus(); return; }
+    if (S && S.sel === key) sendMagic('💥|' + (words || '✍' + color + '|' + pack()));
+    pad.remove();
+  }, 'main');
+  pad.append(cv, input, dots, acts); document.body.append(pad);
+}
+const pen = el('button', 'tool', '✍️'); pen.title = 'Neon pen and text'; pen.setAttribute('aria-label', pen.title); pen.onclick = openPad; mic.after(pen);
+
+// Friendly label in the people list instead of the drawing code
+const oldPlain = plain;
+plain = m => m.text.startsWith('💥|') ? '💥 Surprise message' : /^✍\d\|/.test(m.text) ? '✍️ Neon drawing' : /^✨\d\|/.test(m.text) ? '✨ ' + m.text.slice(3) : oldPlain(m);
+
+/* ---------- pop messages ---------- */
+css.textContent += `
+#pop{position:fixed;inset:0;z-index:26;display:grid;place-content:center;justify-items:center;gap:8px;padding:20px;text-align:center;pointer-events:none;background:rgba(8,4,20,.6);color:#fff}
+#pop b{font:400 clamp(2.6rem,13vw,6rem)/1.3 Pacifico,cursive;overflow-wrap:anywhere;max-width:92vw;text-shadow:0 0 8px #ff3df2,0 0 24px #ff3df2,0 0 48px #22e4ff;animation:popin 3.5s ease forwards}
+@keyframes popin{0%{transform:scale(.1) rotate(-15deg);opacity:0}15%{transform:scale(1.2) rotate(4deg);opacity:1}25%,75%{transform:scale(1);opacity:1}100%{transform:scale(2.4);opacity:0;filter:blur(12px)}}`;
+css.textContent += `
+#pop b{font-size:var(--size);max-width:88vw;max-height:80dvh;line-height:1.5;padding:0 .2em;overflow-wrap:break-word;animation:popshow .6s ease-out both}
+#pop .magic{animation:popshow .6s ease-out both}
+#pop.out>*{animation:popburst .7s ease-in forwards}#pop.out>span{opacity:0}
+@keyframes popshow{0%{transform:scale(.2) rotate(-10deg);opacity:0}70%{transform:scale(1.06);opacity:1}100%{transform:scale(1);opacity:1}}
+@keyframes popburst{30%{transform:scale(.92);opacity:1}100%{transform:scale(1.8);opacity:0;filter:blur(14px)}}`;
+function explode() {
+  for (let i = 0; i < 36; i++) {
+    const p = el('i'), a = i / 36 * Math.PI * 2, d = 25 + Math.random() * 30;
+    p.style.cssText = `position:fixed;left:50%;top:50%;width:10px;height:10px;border-radius:50%;pointer-events:none;z-index:27;background:${NEON[i % 5]};box-shadow:0 0 12px ${NEON[i % 5]}`;
+    document.body.append(p);
+    if (!p.animate) { p.remove(); continue; }
+    p.animate([{ transform: 'translate(0,0) scale(1.4)', opacity: 1 }, { transform: `translate(${Math.cos(a) * d}vmax,${Math.sin(a) * d}vmax) scale(.2)`, opacity: 0 }],
+      { duration: 900, easing: 'cubic-bezier(.1,.7,.3,1)', fill: 'forwards' }).onfinish = () => p.remove();
+  }
+}
+const popQueue = [];
+let popping = false;
+function showPop(words, from) {
+  if (words !== undefined) popQueue.push([words, from]);
+  if (popping || !popQueue.length) return;
+  popping = true;
+  const [w, f] = popQueue.shift(), layer = el('div');
+  layer.id = 'pop'; layer.setAttribute('role', 'status');
+  if (/^✍\d\|/.test(w)) { const art = el('div'); art.append(w); magic(art, 0); layer.append(art.firstChild); }
+  else layer.append(el('b', '', w));
+  const by = el('span', '', f ? 'from ' + f : ''); by.style.textShadow = '0 0 6px #000';
+  layer.append(by);
+  document.body.append(layer);
+  // wait until it has fully appeared (or been written), hold it, then burst
+  const isArt = /^✍\d\|/.test(w);
+  const hold = isArt
+    ? w.slice(3).split('.').reduce((t, st) => t + Math.min(1.5, .15 + st.length / 120), 0) * 1000 + 2500
+    : 3000 + w.length * 60;
+  layer.style.setProperty('--size', w.length <= 8 ? '18vmin' : w.length <= 25 ? '12vmin' : '8vmin');
+  setTimeout(() => {
+    layer.classList.add('out');
+    setTimeout(explode, 200);
+    setTimeout(() => { layer.remove(); popping = false; showPop(); }, 700);
+  }, hold);
+}
 
 // A reply or search belongs to one chat only
 let openKey = null;
@@ -193,4 +379,30 @@ new MutationObserver(() => {
 }).observe(q('hTitle'), { childList: true });
 })();
 
-
+/* ---------- calls with Google Meet (needs meetLink in Code.gs) ---------- */
+(() => {
+  ['voice', 'video'].forEach(id => {
+    const btn = document.getElementById(id);
+    let busy = false;
+    btn.href = '#'; btn.removeAttribute('target');
+    btn.onclick = async e => {
+      e.preventDefault();
+      const err = document.getElementById('err'), to = targetId(), key = S && S.sel;
+      if (busy) return;
+      if (!to || !canSend()) { err.textContent = 'Open a chat with someone who is in the room first.'; return; }
+      busy = true;
+      const tab = window.open('', '_blank');   // opened now so the browser does not block it
+      if (tab) { tab.opener = null; tab.document.body.textContent = 'Creating your Google Meet…'; }
+      try {
+        const link = await call('meetLink', S.code, S.id);
+        await sendTo(key, to, (id === 'voice' ? '📞 Voice call (keep camera off): ' : '📹 Video call: ') + link);
+        listSig = ''; renderList(); if (key === S.sel) renderChat();
+        if (tab) tab.location.href = link;
+      } catch (x) {
+        if (tab) tab.close();
+        err.textContent = 'Call not started. ' + clean(x);
+      }
+      busy = false;
+    };
+  });
+})();
