@@ -461,6 +461,8 @@ themeBtn.onclick = e => {
   if (panel) { panel.remove(); panel = null; return; }
   panel = el('div'); panel.id = 'th';
   THEMES.forEach((t, i) => { const b = el('button'); b.style.background = `linear-gradient(135deg,${t[0]},${t[1]})`; b.setAttribute('aria-label', 'Theme ' + (i + 1)); b.onclick = () => { theme(i); store('hb_theme', i); }; panel.append(b); });
+  panel.prepend(el('small', '', 'Colour'));
+  wallChoices(panel);
   document.body.append(panel);
 };
 document.querySelector('.side-act').append(themeBtn);
@@ -611,7 +613,7 @@ new MutationObserver(() => {
     log.append(box);
   }
   filter();
-  if (sbar.hidden) log.scrollTop = log.scrollHeight;
+  settle();
 }).observe(log, { childList: true });
 
 /* ---------- neon pen + neon text ---------- */
@@ -876,6 +878,77 @@ log.addEventListener('click', e => {
   document.body.append(viewer);
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeView(); });
+
+/* ---------- stay where you are reading + new message counter ---------- */
+css.textContent += `
+#jumpbox{position:relative;height:0;z-index:4}
+#jump{position:absolute;right:12px;bottom:10px;height:40px;min-width:40px;padding:0 10px;border-radius:20px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+#jump b{margin-left:6px;background:var(--teal);color:var(--on);border-radius:10px;padding:1px 7px;font-size:.8rem}
+#th{top:64px;right:12px;bottom:auto;align-items:center}#th small{width:100%;color:var(--soft)}`;
+var stick = true, keepTop = 0, shownKey = null, lastOne = null;
+const readSet = new WeakSet();
+const jumpBox = el('div'), jump = el('button'); jumpBox.id = 'jumpbox'; jump.id = 'jump'; jump.hidden = true;
+jump.setAttribute('aria-label', 'Go to latest message'); jumpBox.append(jump); log.after(jumpBox);
+const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+const chatList = () => (S && S.sel && S.chats[S.sel]) || [];
+function counter() {
+  if (stick) chatList().forEach(m => readSet.add(m));
+  const n = chatList().filter(m => !m.me && !m.sys && !readSet.has(m)).length;
+  jump.hidden = stick || !S || !S.sel;
+  jump.textContent = '↓';
+  if (n) jump.append(el('b', '', n > 99 ? '99+' : String(n)));
+}
+function settle() {
+  if (sbar.hidden) log.scrollTop = stick ? log.scrollHeight : keepTop;
+  counter();
+}
+const oldRender = renderChat;
+renderChat = () => {
+  const key = S && S.sel, list = chatList(), last = list[list.length - 1];
+  stick = key !== shownKey || nearBottom() || !!(last && last.me && last !== lastOne);   // your own message jumps down
+  keepTop = log.scrollTop; shownKey = key; lastOne = last;
+  oldRender();
+  if (!stick) log.scrollTop = keepTop;
+};
+log.addEventListener('scroll', () => { stick = nearBottom(); keepTop = log.scrollTop; counter(); });
+log.addEventListener('load', () => { if (stick) log.scrollTop = log.scrollHeight; }, true);   // photos finishing
+jump.onclick = () => { stick = true; log.scrollTop = log.scrollHeight; counter(); };
+
+/* ---------- chat wallpaper (only on your own device) ---------- */
+const tintBg = (a, b) => `linear-gradient(160deg,${a}55,${b}55)`;
+const WALLS = ['', tintBg('#ff9a62', '#d6408f'), tintBg('#22c1ff', '#3b5bff'), tintBg('#4dd68a', '#0f766e'), tintBg('#3a1c71', '#0b1026'),
+  'radial-gradient(#ffd34d66 2px,transparent 3px),radial-gradient(#8a6dff55 2px,transparent 3px)'];
+const wallKey = () => 'hb_wall:' + (S && S.sel);
+function showWall() {
+  const v = store(wallKey()) || '';
+  const photo = v.startsWith('data:'), dots = v.startsWith('radial');
+  log.style.backgroundImage = photo ? `url("${v}")` : v;
+  log.style.backgroundSize = photo ? 'cover' : dots ? '46px 46px,31px 31px' : '';
+  log.style.backgroundPosition = photo ? 'center' : '';
+}
+const setWall = v => { store(wallKey(), v); if ((store(wallKey()) || '') !== v) q('err').textContent = 'That photo is too large to save.'; showWall(); };
+const photoPick = el('input'); photoPick.type = 'file'; photoPick.accept = 'image/*'; photoPick.hidden = true; document.body.append(photoPick);
+photoPick.onchange = async () => {
+  const f = photoPick.files[0]; photoPick.value = '';
+  if (!f) return;
+  const small = await shrink(f), r = new FileReader();
+  if (small.size > 600000) { q('err').textContent = 'Choose a smaller photo for the wallpaper.'; return; }
+  r.onload = () => setWall(r.result);
+  r.readAsDataURL(small);
+};
+function wallChoices(box) {
+  if (!S || !S.sel) return;
+  box.append(el('small', '', 'Wallpaper for this chat'));
+  WALLS.forEach((w, i) => {
+    const b = el('button'); b.style.background = w || 'var(--panel)'; b.style.backgroundSize = i === 5 ? '17px 17px,11px 11px' : '';
+    b.setAttribute('aria-label', i ? 'Wallpaper ' + i : 'Default wallpaper'); b.onclick = () => setWall(w); box.append(b);
+  });
+  const own = el('button', '', '🖼️'); own.title = 'Use your own photo'; own.setAttribute('aria-label', own.title); own.onclick = () => photoPick.click(); box.append(own);
+}
+themeBtn.textContent = '🎨'; themeBtn.title = 'Chat theme'; themeBtn.setAttribute('aria-label', 'Chat theme');
+themeBtn.style.marginTop = ''; q('voice').before(themeBtn);
+new MutationObserver(showWall).observe(q('hTitle'), { childList: true });
+showWall();
 
 // A reply or search belongs to one chat only
 let openKey = null;
