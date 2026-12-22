@@ -1333,7 +1333,13 @@ ackFor = () => {
 const openNow = openChat;
 openChat = key => { openNow(key); poll(true); };   // report "seen" at once
 
-css.textContent += `#hStatus.fast::after{content:' · ⚡ instant'}`;
+css.textContent += `#hStatus.fast::before{content:'⚡ ';color:var(--gold)}
+@media (max-width:700px){
+.pane header{gap:2px;padding:8px 6px}
+.pane header button,.pane header a{flex:none;width:32px;height:36px;padding:0;margin:0;border:0;background:none;font-size:1.1rem;display:grid;place-items:center}
+.pane header #exitGroup{width:auto;padding:0 6px;font-size:.75rem}
+.pane header [hidden]{display:none!important}
+.pane header .av{width:34px;height:34px;margin-right:4px}}`;
 setInterval(() => {
   Object.keys(links).forEach(id => {
     const c = links[id].c;
