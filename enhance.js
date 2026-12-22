@@ -509,7 +509,7 @@ document.addEventListener('click', e => {
   const copy = m.cloneNode(true);
   copy.querySelectorAll(':scope>b,:scope>span,:scope>div').forEach(x => x.remove());
   c.onclick = () => navigator.clipboard.writeText(copy.textContent);
-  menu.append(r, c); document.body.append(menu);
+  menu.append(r, c, deleteButton(m, key)); document.body.append(menu);
   const box = m.getBoundingClientRect();
   menu.style.left = Math.max(8, Math.min(box.left, innerWidth - menu.offsetWidth - 8)) + 'px';
   menu.style.top = Math.max(8, box.top - menu.offsetHeight - 4) + 'px';
@@ -1057,7 +1057,7 @@ const loadPeer = () => window.Peer ? Promise.resolve() : new Promise((ok, no) =>
   const sc = el('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js';
   sc.onload = ok; sc.onerror = () => { sc.remove(); no(); }; document.head.append(sc);
 });
-const plainText = t => typeof t === 'string' && t.length <= 800 && !/^(💥|🎨|@@G)/.test(t);
+const plainText = t => typeof t === 'string' && t.length <= 800 && !/^(💥|🎨|🗑|@@G)/.test(t);
 function listen(c) {
   const id = c.peer.slice(4);
   c.on('open', () => { links[id] = { c, at: Date.now() }; });
@@ -1128,6 +1128,100 @@ call = (fn, ...args) => {
 
 // keep the phone keyboard open while sending
 [q('send'), spark].forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
+
+/* ---------- cancel an upload ---------- */
+css.textContent += `#cancelUp{margin-left:10px;width:26px;height:26px;padding:0;border-radius:50%;font-size:.8rem}`;
+let job = null;
+attach = async file => {
+  const to = targetId(), key = S.sel, me = S;
+  if (!to || sending || job) { q('err').textContent = to ? 'Wait for the current upload to finish.' : 'Open a chat first.'; return; }
+  const mine = job = { stop: false };
+  const show = (t, canStop) => {
+    if (job !== mine) return;
+    prog(t);
+    if (!canStop) return;
+    const x = el('button', '', '✕'); x.id = 'cancelUp'; x.title = 'Cancel'; x.setAttribute('aria-label', 'Cancel sending');
+    x.onclick = () => { mine.stop = true; job = null; prog(''); sending = false; renderHead(); };
+    q('prog').append(x);
+  };
+  const stopped = () => mine.stop || S !== me;
+  sending = true; renderHead(); q('err').textContent = '';
+  try {
+    show('Preparing ' + file.name + '…', true);
+    const blob = await shrink(file);
+    if (blob.size > MAX_FILE) throw new Error('File is too large. The limit is 3 MB.');
+    const b64 = await toBase64(blob), fid = random(20), parts = Math.ceil(b64.length / CHUNK);
+    let done = 0;
+    await pool(parts, async i => {
+      if (stopped()) return;
+      await call('putChunk', me.code, me.id, fid, i, b64.slice(i * CHUNK, (i + 1) * CHUNK));
+      if (!stopped()) show('Sending ' + file.name + '… ' + Math.round(++done / parts * 100) + '%', true);
+    });
+    if (!stopped()) {
+      show('Finishing…', false);   // too late to cancel from here
+      const meta = { fid, name: blob.name || file.name, type: blob.type || file.type, size: blob.size, parts };
+      const caption = text.value.trim();
+      fileCache[fid] = { url: URL.createObjectURL(new Blob([blob], { type: safeType(meta.type) })) };
+      text.value = ''; text.style.height = '';
+      await sendTo(key, to, caption, meta);
+      listSig = ''; renderList(); if (key === S.sel) renderChat();
+    }
+  } catch (e) { if (!stopped()) q('err').textContent = 'Not sent. ' + clean(e); }
+  if (job === mine) { job = null; prog(''); sending = false; renderHead(); }
+};
+
+/* ---------- delete for me / for everyone ---------- */
+const GONE = '🚫 This message was deleted';
+function redrawChat() {
+  const list = chatList(); lastOne = list[list.length - 1];   // stay where you are
+  save(); listSig = ''; renderList(); renderChat();
+}
+function deleteForMe(key, item) {
+  S.chats[key] = (S.chats[key] || []).filter(x => x !== item);
+  redrawChat();
+}
+async function deleteForAll(key, item) {
+  const to = targetId();
+  if (!to || S.sel !== key) return;
+  try { await call('send', S.code, S.id, to, '🗑|' + item.n, null); }
+  catch (e) { q('err').textContent = 'Not deleted. ' + clean(e); return; }
+  item.text = GONE; item.deleted = true; delete item.file;
+  redrawChat();
+}
+function deleteButton(node, key) {
+  const item = (S.chats[key] || []).filter(x => !x.sys)[[...log.querySelectorAll('.msg')].indexOf(node)];
+  const b = el('button', '', '🗑 Delete');
+  b.onclick = e => {
+    e.stopPropagation();
+    if (!item) return closeMenu();
+    const choice = (label, fn) => { const c = el('button', '', label); c.onclick = fn; menu.append(c); };
+    menu.textContent = '';
+    choice('Delete for me', () => deleteForMe(key, item));
+    if (item.me && item.n && !item.deleted && canSend()) choice('Delete for everyone', () => deleteForAll(key, item));
+    choice('Cancel', () => {});
+  };
+  return b;
+}
+// someone deleted their message: only the person who sent it can remove it
+function applyDeletes() {
+  if (!S) return;
+  let changed = false;
+  Object.keys(S.chats).forEach(key => {
+    const orders = S.chats[key].filter(m => !m.me && !m.sys && String(m.text).startsWith('🗑|'));
+    orders.forEach(order => {
+      const target = S.chats[key].find(m => m.n === +order.text.slice(order.text.indexOf('|') + 1) && !m.me && m.name === order.name);
+      if (target) { target.text = GONE; target.deleted = true; delete target.file; }
+      if (S.unread[key]) S.unread[key]--;
+      changed = true;
+    });
+    if (orders.length) S.chats[key] = S.chats[key].filter(m => !orders.includes(m));
+  });
+  if (changed) { save(); listSig = ''; }
+}
+const listNow = renderList;
+renderList = () => { applyDeletes(); listNow(); };
+const chatNow = renderChat;
+renderChat = () => { applyDeletes(); chatNow(); };
 
 // A reply or search belongs to one chat only
 let openKey = null;
