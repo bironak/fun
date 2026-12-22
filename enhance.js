@@ -1345,6 +1345,45 @@ setInterval(() => {
   q('hStatus').classList.toggle('fast', !!(u && links[u.id] && links[u.id].c.open));
 }, 2500);
 
+/* ---------- welcome page, then slide into the chat ---------- */
+css.textContent += `
+.app{position:relative;overflow:hidden;overflow:clip}
+.app .side,.app.open .side{display:flex;width:100%;border:0;transition:transform .3s ease}
+.app.open .side{transform:translateX(-30%)}
+.app .pane,.app.open .pane{display:flex;position:absolute;inset:0;z-index:2;background:var(--panel)}
+.app .pane{transform:translateX(100%);visibility:hidden;transition:transform .3s ease,visibility 0s .3s}
+.app.open .pane{transform:none;visibility:visible;transition:transform .3s ease}
+.app .back{display:block}
+#hello{padding:22px 16px 6px;text-align:center}#hello b{display:block;font-size:1.6rem}#hello span{color:var(--soft)}
+@media (prefers-reduced-motion:reduce){.app .side,.app .pane{transition:none!important}}`;
+const app = q('chat'), hello = el('div'), helloName = el('b'), helloInfo = el('span');
+hello.id = 'hello'; hello.append(helloName, helloInfo); q('count').before(hello);
+function greet() {
+  if (!S) return;
+  const on = users.filter(u => u.online).length;
+  helloName.textContent = 'Welcome, ' + S.name + ' 👋';
+  helloInfo.textContent = on ? '🟢 ' + on + ' online now · tap a name to chat' : 'No one else is online right now';
+}
+const listBefore = renderList;
+renderList = () => { listBefore(); greet(); };
+
+// no chat counts as open while the welcome page is showing
+function closeChat() {
+  if (!S || app.classList.contains('open')) return;
+  S.sel = null; save(); listSig = ''; renderAll();
+}
+q('back').addEventListener('click', () => {
+  setTimeout(closeChat, 300);   // after the slide
+  if (history.state && history.state.hb) history.back();
+});
+new MutationObserver(() => { if (!app.hidden) closeChat(); }).observe(app, { attributes: true, attributeFilter: ['hidden'] });
+// the phone's own back button also returns to the welcome page
+new MutationObserver(() => {
+  if (app.classList.contains('open') && !(history.state && history.state.hb)) history.pushState({ hb: 1 }, '');
+}).observe(app, { attributes: true, attributeFilter: ['class'] });
+window.addEventListener('popstate', () => { if (app.classList.contains('open')) q('back').click(); });
+app.addEventListener('scroll', () => { app.scrollLeft = 0; });
+
 // A reply or search belongs to one chat only
 let openKey = null;
 new MutationObserver(() => {
