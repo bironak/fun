@@ -408,7 +408,6 @@
 // })();
 
 
-
 /* enhance.js — new look + extras for Hidden Bonding. Load AFTER games.js. No existing logic is changed. */
 (() => {
 const q = id => document.getElementById(id);
@@ -774,7 +773,17 @@ css.textContent += `
 #tray,#sty{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;border-top:1px solid var(--line);background:var(--card)}
 #tray button{flex:1;min-width:70px;font-size:.85rem}#sty button{padding:6px 12px;border-radius:999px;font-size:.85rem}
 #sty button.on{outline:3px solid var(--teal)}#sty .dot{width:30px;height:30px;padding:0}
-.dl{display:inline-block;font-size:.8rem;padding:4px 10px;margin:2px 0;border:1px solid currentColor;border-radius:999px;text-decoration:none!important}
+#wrap{flex:1;min-width:0;position:relative;display:flex}
+#wrap #text{width:100%;padding-right:44px}
+#spark{position:absolute;right:4px;bottom:4px;width:36px;height:36px;padding:0;border:0;background:transparent;border-radius:50%;font-size:1.15rem}
+.media{position:relative;width:fit-content;max-width:100%}
+.msg .media img{object-fit:contain;cursor:zoom-in;height:auto;width:auto}
+.dl{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:rgba(0,0,0,.4);color:#fff!important;font-size:.95rem;text-decoration:none!important}
+.media>.dl.over{position:absolute;top:8px;right:6px;z-index:1}
+#view{position:fixed;inset:0;z-index:35;display:grid;place-items:center;background:rgba(0,0,0,.9);padding:12px}
+#view img{max-width:calc(100vw - 24px);max-height:calc(100dvh - 90px);object-fit:contain}
+#view .bar{position:absolute;top:max(10px,env(safe-area-inset-top));right:12px;display:flex;gap:10px}
+#view .bar>*{width:40px;height:40px;padding:0;font-size:1.1rem;border:0;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.18);color:#fff;text-decoration:none}
 #send{height:42px;flex:none}footer{padding-bottom:max(10px,env(safe-area-inset-bottom))}`;
 const gameBtn = footer.querySelector('[title="Play games"]'), playTop = document.querySelector('.pane header [title^="Play a game"]');
 [q('clip'), pen, gameBtn, playTop].forEach(b => b && (b.hidden = true));   // reached through ➕ instead
@@ -782,7 +791,9 @@ const gameBtn = footer.querySelector('[title="Play games"]'), playTop = document
 const tray = el('div'), sty = el('div'); tray.id = 'tray'; sty.id = 'sty'; tray.hidden = sty.hidden = true; footer.before(tray, sty);
 const round = (label, icon) => { const b = el('button', 'tool', icon); b.title = label; b.setAttribute('aria-label', label); return b; };
 const plus = round('Add file, drawing or game', '➕'), spark = round('Neon and pop text', '✨');
-footer.prepend(plus); text.after(spark);
+const wrap = el('div'); wrap.id = 'wrap'; text.before(wrap); wrap.append(text, spark);
+spark.className = ''; spark.id = 'spark'; spark.type = 'button';
+footer.prepend(plus);
 [['📎 File', q('clip')], ['✍️ Draw', pen], ['🎮 Games', gameBtn]].forEach(([label, target]) => {
   if (!target) return;
   const b = el('button', '', label); b.onclick = () => { tray.hidden = true; target.click(); }; tray.append(b);
@@ -837,12 +848,34 @@ function addDownloads() {
   log.querySelectorAll('.msg img,.msg video,.msg audio').forEach(media => {
     if (media.parentNode.querySelector('.dl')) return;
     const f = (S.chats[S.sel] || []).map(m => m.file).find(x => x && fileCache[x.fid] && fileCache[x.fid].url === media.getAttribute('src'));
-    const a = el('a', 'dl', '⬇ Download');
-    a.href = media.src; a.download = (f && f.name) || 'attachment';
+    const name = (f && f.name) || media.alt || 'attachment';
+    const a = el('a', 'dl' + (media.tagName === 'AUDIO' ? '' : ' over'), '⬇');
+    a.href = media.getAttribute('src'); a.download = name;
+    a.title = 'Download'; a.setAttribute('aria-label', 'Download ' + name);
+    media.parentNode.classList.add('media');
     media.parentNode.append(a);
   });
 }
 new MutationObserver(addDownloads).observe(log, { childList: true });
+addDownloads();
+
+/* ---------- tap a photo to see it big ---------- */
+let viewer = null;
+const closeView = () => { if (viewer) viewer.remove(); viewer = null; };
+log.addEventListener('click', e => {
+  const img = e.target.closest('.msg img');
+  if (!img || log.classList.contains('blur')) return;
+  closeView();
+  viewer = el('div'); viewer.id = 'view';
+  const big = el('img'), bar = el('div', 'bar'), save_ = el('a', '', '⬇'), close = el('button', '', '✕');
+  big.src = img.src; big.alt = img.alt;
+  save_.href = img.src; save_.download = img.alt || 'photo.jpg'; save_.setAttribute('aria-label', 'Download');
+  close.setAttribute('aria-label', 'Close'); close.onclick = closeView;
+  bar.append(save_, close); viewer.append(big, bar);
+  viewer.onclick = v => { if (v.target === viewer) closeView(); };
+  document.body.append(viewer);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeView(); });
 
 // A reply or search belongs to one chat only
 let openKey = null;
