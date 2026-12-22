@@ -1198,6 +1198,7 @@ function deleteButton(node, key) {
     menu.textContent = '';
     choice('Delete for me', () => deleteForMe(key, item));
     if (item.me && item.n && !item.deleted && canSend()) choice('Delete for everyone', () => deleteForAll(key, item));
+    choice('☑ Select more', () => startSelect(key, item));
     choice('Cancel', () => {});
   };
   return b;
@@ -1209,8 +1210,8 @@ function applyDeletes() {
   Object.keys(S.chats).forEach(key => {
     const orders = S.chats[key].filter(m => !m.me && !m.sys && String(m.text).startsWith('🗑|'));
     orders.forEach(order => {
-      const target = S.chats[key].find(m => m.n === +order.text.slice(order.text.indexOf('|') + 1) && !m.me && m.name === order.name);
-      if (target) { target.text = GONE; target.deleted = true; delete target.file; }
+      const ids = new Set(order.text.slice(order.text.indexOf('|') + 1).split(',').map(Number));
+      S.chats[key].forEach(m => { if (ids.has(m.n) && !m.me && m.name === order.name) { m.text = GONE; m.deleted = true; delete m.file; } });
       if (S.unread[key]) S.unread[key]--;
       changed = true;
     });
@@ -1222,6 +1223,70 @@ const listNow = renderList;
 renderList = () => { applyDeletes(); listNow(); };
 const chatNow = renderChat;
 renderChat = () => { applyDeletes(); chatNow(); };
+
+/* ---------- select several messages ---------- */
+css.textContent += `#pickbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px;padding-bottom:max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--card)}
+#pickbar b{flex:1;min-width:90px}#pickbar button{padding:8px 12px;font-size:.85rem}
+.msg.picked{outline:3px solid var(--gold);outline-offset:2px}`;
+let picked = null, pickKey = null;   // picked is a Set only while selecting
+const pickBar = el('div'), pickCount = el('b'), pickMine = el('button', '', 'Delete for me'), pickAll = el('button', 'main', 'For everyone'), pickStop = el('button', '', '✕');
+pickBar.id = 'pickbar'; pickBar.hidden = true; pickStop.setAttribute('aria-label', 'Cancel selection');
+pickBar.append(pickCount, pickMine, pickAll, pickStop); footer.before(pickBar);
+function paintPicked() {
+  if (!picked) return;
+  const list = chatList().filter(m => !m.sys);
+  log.querySelectorAll('.msg').forEach((node, i) => node.classList.toggle('picked', picked.has(list[i])));
+  const all = [...picked];
+  pickCount.textContent = all.length + ' selected';
+  pickMine.disabled = !all.length;
+  pickAll.hidden = !all.length || !all.every(m => m.me && m.n && !m.deleted) || !canSend();
+}
+function stopSelect() {
+  picked = null; pickBar.hidden = true; footer.hidden = false;
+  log.querySelectorAll('.picked').forEach(n => n.classList.remove('picked'));
+}
+function startSelect(key, item) {
+  closeMenu();
+  picked = new Set([item]); pickKey = key;
+  pickBar.hidden = false; footer.hidden = true; tray.hidden = sty.hidden = rbar.hidden = q('emojis').hidden = true; reply = null;
+  paintPicked();
+}
+log.addEventListener('click', e => {
+  if (!picked) return;
+  e.preventDefault(); e.stopPropagation();
+  const node = e.target.closest('.msg');
+  if (!node) return;
+  const item = chatList().filter(m => !m.sys)[[...log.querySelectorAll('.msg')].indexOf(node)];
+  if (!item || item.pending) return;
+  if (!picked.delete(item)) {
+    if (picked.size >= 50) { q('err').textContent = 'You can select up to 50 messages.'; return; }
+    picked.add(item);
+  }
+  paintPicked();
+}, true);
+pickStop.onclick = stopSelect;
+pickMine.onclick = () => {
+  const gone = picked;
+  S.chats[pickKey] = (S.chats[pickKey] || []).filter(m => !gone.has(m));
+  stopSelect(); redrawChat();
+};
+pickAll.onclick = async () => {
+  const items = [...picked], to = targetId();
+  if (!to || S.sel !== pickKey) return;
+  stopSelect();
+  // shows as deleted at once; restored if the server does not accept it
+  const before = items.map(m => ({ text: m.text, file: m.file }));
+  items.forEach(m => { m.text = GONE; m.deleted = true; delete m.file; });
+  redrawChat();
+  try { await call('send', S.code, S.id, to, '🗑|' + items.map(m => m.n).join(','), null); }
+  catch (e) {
+    if (!S) return;
+    items.forEach((m, i) => { m.text = before[i].text; if (before[i].file) m.file = before[i].file; delete m.deleted; });
+    redrawChat(); q('err').textContent = 'Not deleted. ' + clean(e);
+  }
+};
+new MutationObserver(paintPicked).observe(log, { childList: true });
+new MutationObserver(() => { if (picked && (!S || S.sel !== pickKey)) stopSelect(); }).observe(q('hTitle'), { childList: true });
 
 // A reply or search belongs to one chat only
 let openKey = null;
