@@ -407,7 +407,6 @@
 //   });
 // })();
 
-
 /* enhance.js — new look + extras for Hidden Bonding. Load AFTER games.js. No existing logic is changed. */
 (() => {
 const q = id => document.getElementById(id);
@@ -451,7 +450,9 @@ const typed = () => text.dispatchEvent(new Event('input'));
 
 /* ---------- themes ---------- */
 const THEMES = [['#6d4aff','#d6408f','#a995ff','#ff8cc6'], ['#17695f','#2d7dd2','#4cc2ad','#7ab8ff'],
-  ['#c2410c','#be185d','#ffa066','#ff85ad'], ['#1d4ed8','#7c3aed','#8ab4ff','#c4a1ff'], ['#3f6212','#0f766e','#a9d65c','#5ed6c4']];
+  ['#c2410c','#be185d','#ffa066','#ff85ad'], ['#1d4ed8','#7c3aed','#8ab4ff','#c4a1ff'], ['#3f6212','#0f766e','#a9d65c','#5ed6c4'],
+  ['#be123c','#f97316','#ff8da1','#ffb270'], ['#9d174d','#7e22ce','#f9a8d4','#d8b4fe'], ['#0e7490','#4f46e5','#67e8f9','#a5b4fc'],
+  ['#854d0e','#b91c1c','#fcd34d','#fca5a5'], ['#334155','#0f172a','#cbd5e1','#94a3b8']];
 const theme = i => ['--a1','--a2','--d1','--d2'].forEach((v, n) => document.documentElement.style.setProperty(v, (THEMES[i] || THEMES[0])[n]));
 theme(+store('hb_theme') || 0);
 let panel = null;
@@ -460,7 +461,7 @@ themeBtn.onclick = e => {
   e.stopPropagation();
   if (panel) { panel.remove(); panel = null; return; }
   panel = el('div'); panel.id = 'th';
-  THEMES.forEach((t, i) => { const b = el('button'); b.style.background = `linear-gradient(135deg,${t[0]},${t[1]})`; b.setAttribute('aria-label', 'Theme ' + (i + 1)); b.onclick = () => { theme(i); store('hb_theme', i); }; panel.append(b); });
+  THEMES.forEach((t, i) => { const b = el('button'); b.style.background = `linear-gradient(135deg,${t[0]},${t[1]})`; b.setAttribute('aria-label', 'Theme ' + (i + 1)); b.onclick = () => { theme(i); store(S && S.sel ? 'hb_col:' + S.sel : 'hb_theme', i); }; panel.append(b); });
   panel.prepend(el('small', '', 'Colour'));
   wallChoices(panel);
   document.body.append(panel);
@@ -580,7 +581,7 @@ new MutationObserver(() => {
   msgs.forEach((node, i) => {
     const m = list[i];
     if (!m) return;
-    if (String(m.text).startsWith('💥|')) {   // pop message: never stays as a bubble
+    if (/^(💥|🎨)\|/.test(String(m.text))) {   // pop and theme messages never stay as bubbles
       node.style.display = 'none';
       if (visible) popped.push([node, m]);
       return;
@@ -603,7 +604,14 @@ new MutationObserver(() => {
     popped.forEach(([node, m]) => {
       node.remove();
       S.chats[key] = S.chats[key].filter(x => x !== m);
-      showPop(String(m.text).slice(3), m.me ? '' : m.name);
+      const body = String(m.text);
+      if (!body.startsWith('🎨|')) return showPop(body.slice(3), m.me ? '' : m.name);
+      if (m.me) return;
+      const [, colour, wall] = body.split('|');
+      if (THEMES[+colour]) store('hb_col:' + key, +colour);
+      if (WALLS[+wall] !== undefined) store('hb_wall:' + key, WALLS[+wall]);
+      showWall();
+      toast(m.name + ' changed the chat theme.');
     });
     save(); renderList();
   }
@@ -721,7 +729,7 @@ const pen = el('button', 'tool', '✍️'); pen.title = 'Neon pen and text'; pen
 
 // Friendly label in the people list instead of the drawing code
 const oldPlain = plain;
-plain = m => m.text.startsWith('💥|') ? '💥 Surprise message' : /^✍\d\|/.test(m.text) ? '✍️ Neon drawing' : /^✨\d\|/.test(m.text) ? '✨ ' + m.text.slice(3) : oldPlain(m);
+plain = m => m.text.startsWith('🎨|') ? '🎨 Chat theme changed' : m.text.startsWith('💥|') ? '💥 Surprise message' : /^✍\d\|/.test(m.text) ? '✍️ Neon drawing' : /^✨\d\|/.test(m.text) ? '✨ ' + m.text.slice(3) : oldPlain(m);
 
 /* ---------- pop messages ---------- */
 css.textContent += `
@@ -884,7 +892,8 @@ css.textContent += `
 #jumpbox{position:relative;height:0;z-index:4}
 #jump{position:absolute;right:12px;bottom:10px;height:40px;min-width:40px;padding:0 10px;border-radius:20px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 #jump b{margin-left:6px;background:var(--teal);color:var(--on);border-radius:10px;padding:1px 7px;font-size:.8rem}
-#th{top:64px;right:12px;bottom:auto;align-items:center}#th small{width:100%;color:var(--soft)}`;
+#th{top:64px;right:12px;bottom:auto;align-items:center}#th small{width:100%;color:var(--soft)}#th{max-height:70dvh;overflow:auto}
+#th #share{width:100%;height:auto;padding:9px;border-radius:12px;font-size:.85rem}`;
 var stick = true, keepTop = 0, shownKey = null, lastOne = null;
 const readSet = new WeakSet();
 const jumpBox = el('div'), jump = el('button'); jumpBox.id = 'jumpbox'; jump.id = 'jump'; jump.hidden = true;
@@ -917,14 +926,19 @@ jump.onclick = () => { stick = true; log.scrollTop = log.scrollHeight; counter()
 /* ---------- chat wallpaper (only on your own device) ---------- */
 const tintBg = (a, b) => `linear-gradient(160deg,${a}55,${b}55)`;
 const WALLS = ['', tintBg('#ff9a62', '#d6408f'), tintBg('#22c1ff', '#3b5bff'), tintBg('#4dd68a', '#0f766e'), tintBg('#3a1c71', '#0b1026'),
-  'radial-gradient(#ffd34d66 2px,transparent 3px),radial-gradient(#8a6dff55 2px,transparent 3px)'];
+  'radial-gradient(#ffd34d66 2px,transparent 3px),radial-gradient(#8a6dff55 2px,transparent 3px)',
+  tintBg('#f9d423', '#ff4e50'), tintBg('#fbc2eb', '#a18cd1'), tintBg('#00c9a7', '#845ec2'),
+  'repeating-linear-gradient(45deg,#ff6fa522 0 14px,transparent 14px 28px)',
+  'repeating-linear-gradient(0deg,#4f8cff30 0 1px,transparent 1px 26px),repeating-linear-gradient(90deg,#4f8cff30 0 1px,transparent 1px 26px)',
+  'radial-gradient(circle at 20% 20%,#ff3df255,transparent 45%),radial-gradient(circle at 80% 75%,#22e4ff55,transparent 45%)'];
 const wallKey = () => 'hb_wall:' + (S && S.sel);
 function showWall() {
   const v = store(wallKey()) || '';
-  const photo = v.startsWith('data:'), dots = v.startsWith('radial');
+  const photo = v.startsWith('data:'), dots = v === WALLS[5];
   log.style.backgroundImage = photo ? `url("${v}")` : v;
   log.style.backgroundSize = photo ? 'cover' : dots ? '46px 46px,31px 31px' : '';
   log.style.backgroundPosition = photo ? 'center' : '';
+  theme(+((S && S.sel && store('hb_col:' + S.sel)) || store('hb_theme') || 0));
 }
 const setWall = v => { store(wallKey(), v); if ((store(wallKey()) || '') !== v) q('err').textContent = 'That photo is too large to save.'; showWall(); };
 const photoPick = el('input'); photoPick.type = 'file'; photoPick.accept = 'image/*'; photoPick.hidden = true; document.body.append(photoPick);
@@ -944,6 +958,15 @@ function wallChoices(box) {
     b.setAttribute('aria-label', i ? 'Wallpaper ' + i : 'Default wallpaper'); b.onclick = () => setWall(w); box.append(b);
   });
   const own = el('button', '', '🖼️'); own.title = 'Use your own photo'; own.setAttribute('aria-label', own.title); own.onclick = () => photoPick.click(); box.append(own);
+  const share = el('button', 'main', isGroupKey(S.sel) ? '👥 Set this theme for the group' : '👥 Set this theme for both');
+  share.id = 'share'; share.disabled = text.disabled;
+  share.onclick = () => {
+    const colour = +(store('hb_col:' + S.sel) || store('hb_theme') || 0), wall = WALLS.indexOf(store(wallKey()) || '');
+    sendMagic('🎨|' + colour + '|' + wall);
+    toast(wall < 0 ? 'Colour shared. Your own photo stays on your phone only.' : 'Theme shared.');
+    box.remove(); panel = null;
+  };
+  box.append(share);
 }
 themeBtn.textContent = '🎨'; themeBtn.title = 'Chat theme'; themeBtn.setAttribute('aria-label', 'Chat theme');
 themeBtn.style.marginTop = ''; q('voice').before(themeBtn);
