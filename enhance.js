@@ -601,19 +601,15 @@ new MutationObserver(() => {
     magic(node, start ? (Date.now() - start) / 1000 : null);
   });
   if (popped.length) {
+    let redraw = false;
     popped.forEach(([node, m]) => {
       node.remove();
+      if (String(m.text).startsWith('🎨|')) { themeChip(key, m); redraw = true; return; }
       S.chats[key] = S.chats[key].filter(x => x !== m);
-      const body = String(m.text);
-      if (!body.startsWith('🎨|')) return showPop(body.slice(3), m.me ? '' : m.name);
-      if (m.me) return;
-      const [, colour, wall] = body.split('|');
-      if (THEMES[+colour]) store('hb_col:' + key, +colour);
-      if (WALLS[+wall] !== undefined) store('hb_wall:' + key, WALLS[+wall]);
-      showWall();
-      toast(m.name + ' changed the chat theme.');
+      showPop(String(m.text).slice(3), m.me ? '' : m.name);
     });
     save(); renderList();
+    if (redraw) renderChat();
   }
   if (!list.length && !text.disabled && !log.querySelector('.ice')) {
     const box = el('div', 'ice');
@@ -960,18 +956,58 @@ function wallChoices(box) {
   const own = el('button', '', '🖼️'); own.title = 'Use your own photo'; own.setAttribute('aria-label', own.title); own.onclick = () => photoPick.click(); box.append(own);
   const share = el('button', 'main', isGroupKey(S.sel) ? '👥 Set this theme for the group' : '👥 Set this theme for both');
   share.id = 'share'; share.disabled = text.disabled;
-  share.onclick = () => {
-    const colour = +(store('hb_col:' + S.sel) || store('hb_theme') || 0), wall = WALLS.indexOf(store(wallKey()) || '');
-    sendMagic('🎨|' + colour + '|' + wall);
-    toast(wall < 0 ? 'Colour shared. Your own photo stays on your phone only.' : 'Theme shared.');
-    box.remove(); panel = null;
-  };
+  share.onclick = () => { shareTheme(); box.remove(); panel = null; };
   box.append(share);
 }
 themeBtn.textContent = '🎨'; themeBtn.title = 'Chat theme'; themeBtn.setAttribute('aria-label', 'Chat theme');
 themeBtn.style.marginTop = ''; q('voice').before(themeBtn);
 new MutationObserver(showWall).observe(q('hTitle'), { childList: true });
 showWall();
+
+/* ---------- shared theme: history note + own photo ---------- */
+// turns the theme message into a permanent chip, and applies it on the receiving side
+function themeChip(key, m) {
+  const [, colour, wall] = String(m.text).split('|'), file = m.file;
+  m.sys = true; delete m.file;
+  m.text = '🎨 ' + (m.me ? 'You' : m.name) + ' changed the chat theme';
+  if (m.me) return;
+  if (THEMES[+colour]) store('hb_col:' + key, +colour);
+  if (wall === 'photo' && file) receivePhoto(key, file);
+  else if (WALLS[+wall] !== undefined) store('hb_wall:' + key, WALLS[+wall]);
+  showWall();
+}
+
+async function receivePhoto(key, f) {
+  try {
+    await loadFile(f);
+    while (loading[f.fid]) await new Promise(r => setTimeout(r, 300));
+    if (!fileCache[f.fid]) throw new Error('not loaded');
+    const blob = await (await fetch(fileCache[f.fid].url)).blob();
+    const url = 'data:image/jpeg;base64,' + await toBase64(blob);
+    store('hb_wall:' + key, url);
+    if (store('hb_wall:' + key) !== url) throw new Error('storage full');
+    showWall();
+  } catch (e) { if (S) q('err').textContent = 'The wallpaper photo could not be loaded. Ask them to share it again.'; }
+}
+
+async function shareTheme() {
+  const key = S.sel, to = targetId(), v = store(wallKey()) || '';
+  const colour = +(store('hb_col:' + key) || store('hb_theme') || 0);
+  if (!to) return;
+  if (!v.startsWith('data:')) return sendMagic('🎨|' + colour + '|' + WALLS.indexOf(v));
+  if (sending) { q('err').textContent = 'Wait for the current upload to finish.'; return; }
+  sending = true; renderHead();
+  try {
+    prog('Sharing wallpaper…');
+    const blob = await (await fetch(v)).blob(), b64 = await toBase64(blob);
+    const fid = random(20), parts = Math.ceil(b64.length / CHUNK);
+    await pool(parts, i => call('putChunk', S.code, S.id, fid, i, b64.slice(i * CHUNK, (i + 1) * CHUNK)));
+    fileCache[fid] = { url: URL.createObjectURL(blob) };
+    await sendTo(key, to, '🎨|' + colour + '|photo', { fid, name: 'wallpaper.jpg', type: blob.type || 'image/jpeg', size: blob.size, parts });
+    listSig = ''; renderList(); if (S.sel === key) renderChat();
+  } catch (e) { q('err').textContent = 'Theme not shared. ' + clean(e); }
+  prog(''); sending = false; renderHead();
+}
 
 // A reply or search belongs to one chat only
 let openKey = null;
