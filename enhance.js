@@ -889,7 +889,7 @@ css.textContent += `
 #jump{position:absolute;right:12px;bottom:10px;height:40px;min-width:40px;padding:0 10px;border-radius:20px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 #jump b{margin-left:6px;background:var(--teal);color:var(--on);border-radius:10px;padding:1px 7px;font-size:.8rem}
 #th{top:64px;right:12px;bottom:auto;align-items:center}#th small{width:100%;color:var(--soft)}#th{max-height:70dvh;overflow:auto}
-#th #share{width:100%;height:auto;padding:9px;border-radius:12px;font-size:.85rem}`;
+#th #reset,#th #share{width:100%;height:auto;padding:9px;border-radius:12px;font-size:.85rem}`;
 var stick = true, keepTop = 0, shownKey = null, lastOne = null;
 const readSet = new WeakSet();
 const jumpBox = el('div'), jump = el('button'); jumpBox.id = 'jumpbox'; jump.id = 'jump'; jump.hidden = true;
@@ -928,23 +928,50 @@ const WALLS = ['', tintBg('#ff9a62', '#d6408f'), tintBg('#22c1ff', '#3b5bff'), t
   'repeating-linear-gradient(0deg,#4f8cff30 0 1px,transparent 1px 26px),repeating-linear-gradient(90deg,#4f8cff30 0 1px,transparent 1px 26px)',
   'radial-gradient(circle at 20% 20%,#ff3df255,transparent 45%),radial-gradient(circle at 80% 75%,#22e4ff55,transparent 45%)'];
 const wallKey = () => 'hb_wall:' + (S && S.sel);
+var wallNow = null, wallUrl = '';
 function showWall() {
-  const v = store(wallKey()) || '';
-  const photo = v.startsWith('data:'), dots = v === WALLS[5];
-  log.style.backgroundImage = photo ? `url("${v}")` : v;
-  log.style.backgroundSize = photo ? 'cover' : dots ? '46px 46px,31px 31px' : '';
-  log.style.backgroundPosition = photo ? 'center' : '';
-  theme(+((S && S.sel && store('hb_col:' + S.sel)) || store('hb_theme') || 0));
+  let v = store(wallKey()) || '';
+  if (!WALLS.includes(v) && !v.startsWith('data:image/')) v = '';   // anything broken becomes the default
+  const colour = +((S && S.sel && store('hb_col:' + S.sel)) || store('hb_theme') || 0) || 0;
+  const now = colour + '|' + v;
+  if (now === wallNow) return;
+  wallNow = now;
+  if (wallUrl) { URL.revokeObjectURL(wallUrl); wallUrl = ''; }
+  if (v.startsWith('data:')) {
+    try { wallUrl = URL.createObjectURL(new Blob([Uint8Array.from(atob(v.split(',')[1]), c => c.charCodeAt(0))], { type: 'image/jpeg' })); }
+    catch (e) { v = ''; }
+  }
+  log.style.backgroundImage = wallUrl ? `url("${wallUrl}")` : v;
+  log.style.backgroundSize = wallUrl ? 'cover' : v === WALLS[5] ? '46px 46px,31px 31px' : '';
+  log.style.backgroundPosition = wallUrl ? 'center' : '';
+  theme(colour);
 }
 const setWall = v => { store(wallKey(), v); if ((store(wallKey()) || '') !== v) q('err').textContent = 'That photo is too large to save.'; showWall(); };
 const photoPick = el('input'); photoPick.type = 'file'; photoPick.accept = 'image/*'; photoPick.hidden = true; document.body.append(photoPick);
+// any photo becomes a light wallpaper (about 150 KB or less)
+function makeWall(blob) {
+  return new Promise((ok, no) => {
+    const img = new Image(), url = URL.createObjectURL(blob);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let side = 900, out;
+      do {
+        const k = Math.min(1, side / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+        cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        out = cv.toDataURL('image/jpeg', .65); side -= 150;
+      } while (out.length > 200000 && side >= 300);
+      ok(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); no(new Error('bad photo')); };
+    img.src = url;
+  });
+}
 photoPick.onchange = async () => {
   const f = photoPick.files[0]; photoPick.value = '';
   if (!f) return;
-  const small = await shrink(f), r = new FileReader();
-  if (small.size > 600000) { q('err').textContent = 'Choose a smaller photo for the wallpaper.'; return; }
-  r.onload = () => setWall(r.result);
-  r.readAsDataURL(small);
+  try { setWall(await makeWall(f)); }
+  catch (e) { q('err').textContent = 'That photo could not be opened. Try a JPG or PNG.'; }
 };
 function wallChoices(box) {
   if (!S || !S.sel) return;
@@ -957,12 +984,24 @@ function wallChoices(box) {
   const share = el('button', 'main', isGroupKey(S.sel) ? '👥 Set this theme for the group' : '👥 Set this theme for both');
   share.id = 'share'; share.disabled = text.disabled;
   share.onclick = () => { shareTheme(); box.remove(); panel = null; };
-  box.append(share);
+  const reset = el('button', '', '↺ Default theme'); reset.id = 'reset';
+  reset.onclick = () => { store('hb_col:' + S.sel, 0); setWall(''); };
+  box.append(reset, share);
 }
 themeBtn.textContent = '🎨'; themeBtn.title = 'Chat theme'; themeBtn.setAttribute('aria-label', 'Chat theme');
 themeBtn.style.marginTop = ''; q('voice').before(themeBtn);
 new MutationObserver(showWall).observe(q('hTitle'), { childList: true });
 showWall();
+(async () => {
+  let keys = [];
+  try { keys = Object.keys(localStorage).filter(k => k.startsWith('hb_wall:')); } catch (e) {}
+  for (const k of keys) {
+    const v = store(k) || '';
+    if (v.startsWith('data:') && v.length > 200000) {
+      try { store(k, await makeWall(await (await fetch(v)).blob())); } catch (e) { store(k, ''); }
+    }
+  }
+})();
 
 /* ---------- shared theme: history note + own photo ---------- */
 // turns the theme message into a permanent chip, and applies it on the receiving side
@@ -983,7 +1022,7 @@ async function receivePhoto(key, f) {
     while (loading[f.fid]) await new Promise(r => setTimeout(r, 300));
     if (!fileCache[f.fid]) throw new Error('not loaded');
     const blob = await (await fetch(fileCache[f.fid].url)).blob();
-    const url = 'data:image/jpeg;base64,' + await toBase64(blob);
+    const url = await makeWall(blob);
     store('hb_wall:' + key, url);
     if (store('hb_wall:' + key) !== url) throw new Error('storage full');
     showWall();
@@ -995,8 +1034,8 @@ async function shareTheme() {
   const colour = +(store('hb_col:' + key) || store('hb_theme') || 0);
   if (!to) return;
   if (!v.startsWith('data:')) return sendMagic('🎨|' + colour + '|' + WALLS.indexOf(v));
-  if (sending) { q('err').textContent = 'Wait for the current upload to finish.'; return; }
-  sending = true; renderHead();
+  if (sharingWall) return;
+  sharingWall = true;
   try {
     prog('Sharing wallpaper…');
     const blob = await (await fetch(v)).blob(), b64 = await toBase64(blob);
@@ -1006,8 +1045,9 @@ async function shareTheme() {
     await sendTo(key, to, '🎨|' + colour + '|photo', { fid, name: 'wallpaper.jpg', type: blob.type || 'image/jpeg', size: blob.size, parts });
     listSig = ''; renderList(); if (S.sel === key) renderChat();
   } catch (e) { q('err').textContent = 'Theme not shared. ' + clean(e); }
-  prog(''); sending = false; renderHead();
+  prog(''); sharingWall = false;
 }
+let sharingWall = false;
 
 // A reply or search belongs to one chat only
 let openKey = null;
