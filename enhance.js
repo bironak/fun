@@ -1052,7 +1052,7 @@ let sharingWall = false;
 /* ---------- instant delivery: direct link for one-to-one chats, server stays the backup ---------- */
 const INSTANT = true;   // set to false to use only the server
 let peer = null, peerFor = '';
-const links = {};
+const links = {}, heardFrom = {};
 const loadPeer = () => window.Peer ? Promise.resolve() : new Promise((ok, no) => {
   const sc = el('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js';
   sc.onload = ok; sc.onerror = () => { sc.remove(); no(); }; document.head.append(sc);
@@ -1061,7 +1061,11 @@ const plainText = t => typeof t === 'string' && t.length <= 800 && !/^(💥|🎨
 function listen(c) {
   const id = c.peer.slice(4);
   c.on('open', () => { c.heard = Date.now(); links[id] = { c, at: Date.now() }; });
-  c.on('data', d => { c.heard = Date.now(); receiveLive(id, d); });
+  c.on('data', d => {
+    c.heard = heardFrom[id] = Date.now();
+    if (!links[id] || !links[id].c.open) links[id] = { c, at: Date.now() };   // use the channel that works
+    receiveLive(id, d);
+  });
   c.on('close', () => { if (links[id] && links[id].c === c) delete links[id]; });
   c.on('error', () => {});
 }
@@ -1333,7 +1337,7 @@ ackFor = () => {
 const openNow = openChat;
 openChat = key => { openNow(key); poll(true); };   // report "seen" at once
 
-css.textContent += `#hStatus.fast::before{content:'⚡ ';color:var(--gold)}
+css.textContent += `
 @media (max-width:700px){
 .pane header{gap:2px;padding:8px 6px}
 .pane header button,.pane header a{flex:none;width:32px;height:36px;padding:0;margin:0;border:0;background:none;font-size:1.1rem;display:grid;place-items:center}
@@ -1344,11 +1348,9 @@ setInterval(() => {
   Object.keys(links).forEach(id => {
     const c = links[id].c;
     if (!c.open) return;
-    if (Date.now() - c.heard > 10000) { c.close(); delete links[id]; return; }   // silent for too long
+    if (Date.now() - Math.max(c.heard, heardFrom[id] || 0) > 12000) { c.close(); delete links[id]; return; }   // silent for too long
     try { c.send('👁|0'); } catch (e) {}
   });
-  const u = S && S.sel && !isGroupKey(S.sel) && userOf(S.sel);
-  q('hStatus').classList.toggle('fast', !!(u && links[u.id] && links[u.id].c.open));
 }, 2500);
 
 /* ---------- welcome page, then slide into the chat ---------- */
@@ -1389,6 +1391,50 @@ new MutationObserver(() => {
 }).observe(app, { attributes: true, attributeFilter: ['class'] });
 window.addEventListener('popstate', () => { if (app.classList.contains('open')) q('back').click(); });
 app.addEventListener('scroll', () => { app.scrollLeft = 0; });
+
+/* ---------- chat type line + "came online" alert ---------- */
+css.textContent += `
+#kind{padding:4px 12px;font-size:.78rem;text-align:center;color:var(--soft);background:var(--card);border-bottom:1px solid var(--line)}
+#came{position:fixed;top:max(70px,env(safe-area-inset-top));left:0;right:0;margin:auto;width:fit-content;z-index:30;max-width:90%;border-radius:999px;background:var(--ink);color:var(--bg);box-shadow:0 8px 24px rgba(0,0,0,.35);font-size:.9rem;animation:pop .25s ease-out}`;
+const kind = el('div'); kind.id = 'kind'; kind.hidden = true; document.querySelector('.pane header').after(kind);
+function showKind() {
+  if (!S || !S.sel) { kind.hidden = true; return; }
+  const group = isGroupKey(S.sel), u = !group && userOf(S.sel);
+  let label = (isPub() ? '🌐 Public room' : '🔒 Private room') + ' · ' + (group ? 'group members only' : 'only you two');
+  if (!group && u) {
+    const link = links[u.id];
+    label += link && link.c.open ? ' · ⚡ direct'
+      : isPub() || !INSTANT ? ' · via server'
+      : !peer || !peer.open ? ' · via server (link service not reached)'
+      : ' · via server (no direct link)';
+  }
+  kind.hidden = false;
+  if (kind.textContent !== label) kind.textContent = label;
+}
+setInterval(showKind, 1000);
+new MutationObserver(showKind).observe(q('hTitle'), { childList: true });
+
+let room = null, joinedAt = 0;
+const lastOnline = {};
+function announce(u) {
+  const old = q('came'); if (old) old.remove();
+  const b = el('button', '', '🟢 ' + u.name + ' is online'); b.id = 'came'; b.setAttribute('role', 'status');
+  b.onclick = () => { b.remove(); openChat(keyName(u.name)); };   // tap to chat with them
+  document.body.append(b); setTimeout(() => b.remove(), 5000);
+}
+function watchOnline() {
+  if (!S) { room = null; return; }
+  if (room !== S) { room = S; joinedAt = Date.now(); Object.keys(lastOnline).forEach(k => delete lastOnline[k]); }
+  users.forEach(u => {
+    if (!u.online) return;
+    const k = keyName(u.name);
+    // skip people already there when you entered, and short network blips
+    if (Date.now() - joinedAt > 8000 && Date.now() - (lastOnline[k] || 0) > 60000) announce(u);
+    lastOnline[k] = Date.now();
+  });
+}
+const listEarlier = renderList;
+renderList = () => { listEarlier(); watchOnline(); };
 
 // A reply or search belongs to one chat only
 let openKey = null;
