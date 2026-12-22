@@ -1057,7 +1057,7 @@ const loadPeer = () => window.Peer ? Promise.resolve() : new Promise((ok, no) =>
   const sc = el('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js';
   sc.onload = ok; sc.onerror = () => { sc.remove(); no(); }; document.head.append(sc);
 });
-const plainText = t => typeof t === 'string' && t.length <= 800 && !/^(💥|🎨|🗑|@@G)/.test(t);
+const plainText = t => typeof t === 'string' && t.length <= 800 && !/^(💥|🎨|🗑|👁|@@G)/.test(t);
 function listen(c) {
   const id = c.peer.slice(4);
   c.on('open', () => { links[id] = { c, at: Date.now() }; });
@@ -1090,7 +1090,9 @@ const fresh = new WeakMap();   // when a server message was first seen here
 const reals = key => (S.chats[key] || []).filter(m => !m.me && !m.sys && !m.live);
 function receiveLive(id, d) {
   const u = S && !isPub() && users.find(x => x.id === id);
-  if (!u || !plainText(d)) return;
+  if (!u) return;
+  if (typeof d === 'string' && d.startsWith('👁|')) return gotSeen(keyName(u.name), +d.slice(d.indexOf('|') + 1));
+  if (!plainText(d)) return;
   const key = keyName(u.name), known = reals(key), last = known[known.length - 1];
   if (!isVisible(key)) return;   // closed chats are handled by the server, which keeps unread counts right
   if (last && last.text === d && Date.now() - (fresh.get(last) || 0) < 5000) return;   // server was faster
@@ -1287,6 +1289,37 @@ pickAll.onclick = async () => {
 };
 new MutationObserver(paintPicked).observe(log, { childList: true });
 new MutationObserver(() => { if (picked && (!S || S.sel !== pickKey)) stopSelect(); }).observe(q('hTitle'), { childList: true });
+
+/* ---------- green ticks when seen (direct link only, no server requests) ---------- */
+css.textContent += `.msg span .tick{font-style:normal;font-weight:800;color:#5dff9b;text-shadow:0 0 2px #000,0 0 2px #000}`;
+function gotSeen(key, n) {
+  if (!n) return;
+  S.seenUp = S.seenUp || {};
+  if (n <= (S.seenUp[key] || 0)) return;
+  S.seenUp[key] = n; save(); paintTicks();   // only the ticks change, the chat is not redrawn
+}
+function paintTicks() {
+  const up = S && S.sel && S.seenUp && S.seenUp[S.sel];
+  if (!up) return;
+  const list = chatList().filter(m => !m.sys);
+  log.querySelectorAll('.msg').forEach((node, i) => {
+    const m = list[i], time = node.querySelector(':scope>span:last-of-type');
+    if (!m || !m.me || !m.n || m.n > up || !time || time.querySelector('.tick')) return;
+    time.textContent = time.textContent.replace(/\s*[✓…]+$/, ' ');
+    time.append(el('i', 'tick', '✓✓'));
+  });
+}
+new MutationObserver(paintTicks).observe(log, { childList: true });
+
+// tells the other person which of their messages is on my screen
+function reportSeen() {
+  if (!S || !S.sel || isGroupKey(S.sel) || !isVisible(S.sel)) return;
+  const u = userOf(S.sel), link = u && links[u.id];
+  if (!link || !link.c.open) return;
+  const n = reals(S.sel).reduce((top, m) => Math.max(top, m.n || 0), 0);
+  if (n > (link.seen || 0)) { try { link.c.send('👁|' + n); link.seen = n; } catch (e) {} }
+}
+setInterval(reportSeen, 700);
 
 // A reply or search belongs to one chat only
 let openKey = null;
