@@ -632,7 +632,7 @@ GAMES.air=()=>{
       else if(o.t=='s'&&me){pads[0].position.x=o.a[0];pads[0].position.z=o.a[1];puck.position.set(o.x,.12,o.z);vx=o.vx;vz=o.vz;hold=o.h;
         if(o.s[0]+o.s[1]>s[0]+s[1])score(o.s);else if(o.s[0]+o.s[1]<s[0]+s[1]){s=o.s;btns([])}}}};
   serve(1);return api};
-})();
+
 
 //---new 5 games
 
@@ -693,3 +693,5 @@ GAMES.sos=boardGame('sos',6,(rnd,n)=>{const b=Array(n*n).fill(''),own=[],s=[0,0]
     for(const[dx,dy]of DIRS)for(let o=0;o<3;o++){const at=j=>line(b,n,i,dx,dy,j-o);if(at(0)=='S'&&at(1)=='O'&&at(2)=='S'){s[p]++;made=true;for(let j=0;j<3;j++)own[i+(j-o)*(dx+dy*n)]=p}}return made}}});
 
 LIST.push(['gom','🎯','Five in a Row','Think ahead, block and attack'],['mem','🧠','Memory Match','Remember every card'],['min','💣','Mine Hunt','Find more mines than them'],['dot','🔲','Dots and Boxes','Set traps, grab boxes'],['sos','🔤','SOS','Spell it, score it']);
+
+  })();
