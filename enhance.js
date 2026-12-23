@@ -1063,6 +1063,7 @@ function listen(c) {
   c.on('open', () => { c.heard = Date.now(); links[id] = { c, at: Date.now() }; });
   c.on('data', d => {
     c.heard = heardFrom[id] = Date.now();
+    if (d === '👁|-1' && talk?.mc.peer === c.peer) return hangUp(false);
     if (!links[id] || !links[id].c.open) links[id] = { c, at: Date.now() };   // use the channel that works
     receiveLive(id, d);
   });
@@ -1079,6 +1080,7 @@ async function keepLinked() {
     Object.keys(links).forEach(k => delete links[k]);
     peerFor = S.id; peer = new Peer('hbc-' + S.id);
     peer.on('connection', listen); peer.on('error', () => {});
+    peer.on('call', ring);
     peer.on('open', keepLinked);
     return;
   }
@@ -1451,6 +1453,68 @@ window.visualViewport?.addEventListener('resize', () => {
     ? `position:fixed;top:${v.offsetTop}px;left:0;right:0;height:${v.height}px;min-height:0;max-height:none;margin:0 auto;z-index:5` : '';
   settle();
 });
+
+/* voice and video calls, direct between two phones */
+css.textContent += `#call{position:fixed;inset:0;z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;background:#0d0820;color:#fff}#call video{width:100%;flex:1;min-height:0;object-fit:contain}#call video.mine{flex:none;height:25%}`;
+let talk = null, dialing = false;
+const media = video => navigator.mediaDevices.getUserMedia({ audio: true, video });
+const bye = id => { const c = links[id]?.c; if (c?.open) c.send('👁|-1'); };
+function show(stream, mine) {
+  if (!talk || (!mine && talk.got)) return;
+  const v = el('video', mine ? 'mine' : '');
+  v.srcObject = stream; v.autoplay = v.playsInline = true; v.muted = mine; v.hidden = !talk.mc.metadata.video;
+  if (mine) talk.mine = stream; else { talk.got = true; clearTimeout(talk.timer); }
+  talk.end.before(v);
+}
+function hangUp(tell = true) {
+  if (!talk) return;
+  const { mc, box, mine, timer } = talk; talk = null;
+  clearTimeout(timer); if (tell) bye(mc.peer.slice(4));
+  mine?.getTracks().forEach(t => t.stop());
+  mc.close(); box.remove();
+}
+function callScreen(mc, label) {
+  const box = el('div'), end = el('button', 'main', '📵 End');
+  box.id = 'call'; box.append(el('b', '', label), end); document.body.append(box);
+  end.onclick = () => hangUp();
+  talk = { mc, box, end, timer: setTimeout(hangUp, 30000) };   // stops if not answered
+  mc.on('stream', s => show(s, false));
+  mc.on('close', () => { if (talk?.mc === mc) hangUp(); });
+}
+function ring(mc) {
+  const u = users.find(x => 'hbc-' + x.id === mc.peer);
+  if (!u || talk) { bye(mc.peer.slice(4)); return mc.close(); }
+  const video = !!mc.metadata?.video, yes = el('button', 'main', '📞 Answer');
+  callScreen(mc, (video ? '📹 ' : '📞 ') + u.name + ' is calling');
+  talk.end.before(yes);
+  yes.onclick = async () => {
+    yes.remove();
+    try {
+      const s = await media(video);
+      if (talk?.mc !== mc) return s.getTracks().forEach(t => t.stop());
+      show(s, true); mc.answer(s);
+    } catch (e) { hangUp(); q('err').textContent = 'Allow microphone and camera access to call.'; }
+  };
+}
+['voice', 'video'].forEach(id => {
+  q(id).removeAttribute('target'); q(id).href = '#';
+  q(id).onclick = async e => {
+    e.preventDefault();
+    const u = S?.sel && !isGroupKey(S.sel) && userOf(S.sel), video = id === 'video';
+    if (talk || dialing) return;
+    if (!u || !links[u.id]?.c.open) { q('err').textContent = 'Calls work in a one-to-one chat that shows ⚡ direct.'; return; }
+    dialing = true;
+    try {
+      const s = await media(video);
+      callScreen(peer.call('hbc-' + u.id, s, { metadata: { video } }), 'Calling ' + u.name + '…');
+      show(s, true);
+    } catch (x) { q('err').textContent = 'Allow microphone and camera access to call.'; }
+    dialing = false;
+  };
+});
+
+
+
   
 })();
 
