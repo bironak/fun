@@ -1454,30 +1454,4 @@ window.visualViewport?.addEventListener('resize', () => {
   
 })();
 
-/* ---------- calls with Google Meet (needs meetLink in Code.gs) ---------- */
-(() => {
-  ['voice', 'video'].forEach(id => {
-    const btn = document.getElementById(id);
-    let busy = false;
-    btn.href = '#'; btn.removeAttribute('target');
-    btn.onclick = async e => {
-      e.preventDefault();
-      const err = document.getElementById('err'), to = targetId(), key = S && S.sel;
-      if (busy) return;
-      if (!to || !canSend()) { err.textContent = 'Open a chat with someone who is in the room first.'; return; }
-      busy = true;
-      const tab = window.open('', '_blank');   // opened now so the browser does not block it
-      if (tab) { tab.opener = null; tab.document.body.textContent = 'Creating your Google Meet…'; }
-      try {
-        const link = await call('meetLink', S.code, S.id);
-        await sendTo(key, to, (id === 'voice' ? '📞 Voice call (keep camera off): ' : '📹 Video call: ') + link);
-        listSig = ''; renderList(); if (key === S.sel) renderChat();
-        if (tab) tab.location.href = link;
-      } catch (x) {
-        if (tab) tab.close();
-        err.textContent = 'Call not started. ' + clean(x);
-      }
-      busy = false;
-    };
-  });
-})();
+
