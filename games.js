@@ -52,12 +52,13 @@ function wire(c){
   c.on('close',()=>{if(dc===c)dc=null});
   c.on('error',()=>{if(dc===c)dc=null})}
 async function fast(){
+  three().catch(()=>{});
   try{await pj();
     if(!peer||peer.destroyed){peer=new Peer('hb-'+S.id);peer.on('connection',wire);peer.on('error',()=>{});peer.on('disconnected',()=>{try{peer.reconnect()}catch(e){}})}
   }catch(e){}}
 async function link(){
   await fast();if(!peer)return;let n=0;
-  const go=()=>{if((dc&&dc.open)||!P||P.mode!='pvp')return;wire(peer.connect('hb-'+P.to,{reliable:true}));if(++n<4)setTimeout(go,4000)};
+  const go=()=>{if((dc&&dc.open)||!P||P.mode!='pvp')return;wire(peer.connect('hb-'+P.to,{reliable:true}));if(++n<8)setTimeout(go,1500)};
   if(peer.open)go();else peer.once('open',go)}
 /* ---------- renderer ---------- */
 function size(){if(!R)return;const s=g$('gst'),w=s.clientWidth||1,h=s.clientHeight||1;R.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();cur&&cur.fit&&cur.fit()}
@@ -577,4 +578,58 @@ GAMES.c4=()=>{
     click(e){if(over||turn!=my())return;const h=pick(e,[plane]);if(!h)return;const c=Math.max(0,Math.min(6,Math.round(h.point.x/1.1+3)));if(put(c,turn)&&P.mode=='pvp')tx({g:'c4',t:'m',c})},
     recv(o){if(o.t=='m'&&!over&&turn!=my())put(o.c,turn);else if(o.t=='rs')reset()}};
   reset();return api};
+
+
+  /* ---------- AIR HOCKEY: live duel over the direct link. Paste into games.js just above the last })(); ---------- */
+LIST.push(['air','🏒','Air Hockey','Live and fast, first to 7']);
+GAMES.air=()=>{
+  scene.background=new THREE.Color(0x070b1c);
+  const box=(w,h,d,x,y,z,c,e)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),M(c,{emissive:e||0}));m.position.set(x,y,z);scene.add(m)};
+  box(6,.2,10,0,-.1,0,0x10294a);box(6,.02,.08,0,.01,0,0x22e4ff,0x22e4ff);
+  [-3.1,3.1].forEach(x=>box(.2,.4,10.4,x,.1,0,0x6d4aff,0x2a1880));
+  [-5.1,5.1].forEach(z=>[-2.1,2.1].forEach(x=>box(1.8,.4,.2,x,.1,z,0x6d4aff,0x2a1880)));
+  const disc=(r,c)=>{const m=new THREE.Mesh(new THREE.CylinderGeometry(r,r,.22,32),M(c,{emissive:c,emissiveIntensity:.35}));m.position.y=.12;scene.add(m);return m};
+  const pads=[disc(.45,0xff3df2),disc(.45,0x4dff88)],puck=disc(.3,0xffe93d);
+  const floor=new THREE.Mesh(new THREE.PlaneGeometry(30,30),new THREE.MeshBasicMaterial({visible:false}));floor.rotation.x=-Math.PI/2;scene.add(floor);
+  const me=P.host?0:1,side=me?-1:1,aim={x:0,z:4*side},old=[{x:0,z:4},{x:0,z:-4}];
+  let s=[0,0],vx=0,vz=0,hold=1,seen=-9,sent=0,text='';
+  const tell=t=>{if(t!==text)say(text=t)};
+  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+  const serve=to=>{puck.position.set(0,.12,0);vx=(Math.random()-.5)*4;vz=5*to;hold=1};
+  const won=()=>Math.max(...s)>=7;
+  function score(n){const mine=n[me]>s[me];s=n;pop(won()?(mine?'VICTORY':'DEFEAT'):(mine?'GOAL!':'THEY SCORE'),mine?'#e9a93a':'#ff6b6b');
+    if(won())btns([['🔁 Play again',()=>{if(me)tx({g:'air',t:'rs'});else reset()}]])}
+  function reset(){s=[0,0];btns([]);serve(1)}
+  function move(e){const h=pick(e,[floor]);if(!h)return;aim.x=clamp(h.point.x,-2.55,2.55);aim.z=side*clamp(h.point.z*side,.45,4.55)}
+  R.domElement.onpointermove=move;
+  function physics(dt){
+    const p=puck.position;p.x+=vx*dt;p.z+=vz*dt;
+    if(Math.abs(p.x)>2.7){p.x=2.7*Math.sign(p.x);vx*=-.95}
+    if(Math.abs(p.z)>4.7){
+      if(Math.abs(p.x)<1.2){if(Math.abs(p.z)>5.2){const w=p.z<0?0:1,n=s.slice();n[w]++;score(n);serve(w?-1:1)}}
+      else{p.z=4.7*Math.sign(p.z);vz*=-.95}}
+    pads.forEach((m,i)=>{const dx=p.x-m.position.x,dz=p.z-m.position.z,d=Math.hypot(dx,dz);if(d>=.75||!d)return;
+      const nx=dx/d,nz=dz/d,px=old[i].vx||0,pz=old[i].vz||0,hit=(vx-px)*nx+(vz-pz)*nz;
+      p.x=m.position.x+nx*.75;p.z=m.position.z+nz*.75;
+      if(hit<0){vx-=1.9*hit*nx;vz-=1.9*hit*nz}});
+    const v=Math.hypot(vx,vz);if(v>15){vx*=15/v;vz*=15/v}}
+  const api={
+    fit(){look([0,0,0],[0,1.7,side],7,11)},
+    click:move,
+    tick(dt){
+      pads[me].position.x=aim.x;pads[me].position.z=aim.z;
+      pads.forEach((m,i)=>{const o=old[i];if(dt){o.vx=clamp((m.position.x-o.x)/dt,-12,12);o.vz=clamp((m.position.z-o.z)/dt,-12,12)}o.x=m.position.x;o.z=m.position.z});
+      const live=dc&&dc.open&&T-seen<1;
+      tell(!(dc&&dc.open)?'Connecting direct link… this game needs it':!live?'Waiting for '+P.name+'…':'You '+s[me]+'  ·  '+P.name+' '+s[1-me]);
+      if(!me&&live&&!won()){if(hold>0)hold-=dt;else for(let i=0;i<4&&hold<=0;i++)physics(dt/4)}
+      else if(me&&live&&hold<=0){puck.position.x=clamp(puck.position.x+vx*dt,-2.7,2.7);puck.position.z+=vz*dt}
+      if(dc&&dc.open&&T-sent>.03){sent=T;const a=pads[me].position,p=puck.position;
+        tx(me?{g:'air',t:'p',x:a.x,z:a.z}:{g:'air',t:'s',x:p.x,z:p.z,vx,vz,h:hold,a:[a.x,a.z],s})}},
+    recv(o){
+      if(o.t=='rs'){if(!me)reset();return}
+      seen=T;
+      if(o.t=='p'&&!me){pads[1].position.x=o.x;pads[1].position.z=o.z}
+      else if(o.t=='s'&&me){pads[0].position.x=o.a[0];pads[0].position.z=o.a[1];puck.position.set(o.x,.12,o.z);vx=o.vx;vz=o.vz;hold=o.h;
+        if(o.s[0]+o.s[1]>s[0]+s[1])score(o.s);else if(o.s[0]+o.s[1]<s[0]+s[1]){s=o.s;btns([])}}}};
+  serve(1);return api};
 })();
