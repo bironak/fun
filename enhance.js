@@ -1442,6 +1442,16 @@ new MutationObserver(() => {
   const k = S && S.sel;
   if (k !== openKey) { openKey = k; clearReply(); sbar.hidden = true; find.value = ''; filter(); }
 }).observe(q('hTitle'), { childList: true });
+
+/* messages start at the bottom + chat fits above the keyboard */
+css.textContent += `#log{display:flex;flex-direction:column}#log::before{content:'';margin-top:auto}`;
+window.visualViewport?.addEventListener('resize', () => {
+  const v = visualViewport;
+  q('chat').style.cssText = innerHeight - v.height > 120
+    ? `position:fixed;top:${v.offsetTop}px;left:0;right:0;height:${v.height}px;min-height:0;max-height:none;margin:0 auto;z-index:5` : '';
+  settle();
+});
+  
 })();
 
 /* ---------- calls with Google Meet (needs meetLink in Code.gs) ---------- */
